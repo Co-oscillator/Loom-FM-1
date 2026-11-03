@@ -676,7 +676,7 @@ footer small { font-size: 11px; opacity: .8; }
 </div>
 
 <p class="keys">
-  <span><kbd>Z</kbd>–<kbd>'</kbd> <kbd>Q</kbd>–<kbd>O</kbd> keys</span>
+  <span>Click device, then <kbd>Z</kbd>–<kbd>'</kbd> <kbd>Q</kbd>–<kbd>O</kbd> keys</span>
   <span><kbd>1</kbd>–<kbd>=</kbd> FX … REC</span>
   <span><kbd>[</kbd> <kbd>]</kbd> OCT</span>
   <span><kbd>↑</kbd> <kbd>↓</kbd> SELECT</span>
@@ -692,6 +692,9 @@ footer small { font-size: 11px; opacity: .8; }
   </div>
   <div class="perf-side">
     <div class="perf-title">MIDI link</div>
+    <label class="perf-line">In
+      <select id="midi-in"><option value="">(none)</option></select>
+    </label>
     <label class="perf-line">Out
       <select id="midi-out"><option value="">(no output)</option></select>
     </label>
@@ -701,6 +704,8 @@ footer small { font-size: 11px; opacity: .8; }
     </div>
     <label class="perf-line"><input type="checkbox" id="ctl-surface"> Control surface (FM-1 → app)</label>
     <div class="perf-hint">Drag the pad: CCs go to the emulated FM-1 (and the MIDI out above). Default 74 = cutoff, 71 = resonance.</div>
+    <div class="perf-hint">In: notes/CCs from the selected Web MIDI input. Set it to (none) to isolate the emulator from Loom/DAW traffic.</div>
+    <div class="perf-hint">Keyboard: click the device to focus, then Z–' / Q–O. A Mac mouse/trackpad is one pointer; use the keyboard to hold a note while dragging the XY pad.</div>
     <div class="perf-hint" id="perf-ctl-hint" hidden></div>
   </div>
 </section>
@@ -1395,7 +1400,7 @@ function build(name) {
 
 // ------------------------------------------------------------------ input
 // ---- MIDI out state (runs before build() first calls syncButtons) ----
-let midiAccess = null, midiOutPort = null, ctlSurface = false;
+let midiAccess = null, midiOutPort = null, midiInPort = null, ctlSurface = false;
 function midiSend(status, d1, d2) {
   if (!midiOutPort) return;
   try { midiOutPort.send([status & 0xFF, d1 & 0x7F, d2 & 0x7F]); } catch {}
@@ -1453,6 +1458,12 @@ function release(e) {
   if (keyBy.delete(id)) syncKeys();
 }
 for (const t of ["pointerup", "pointercancel", "lostpointercapture"]) device.addEventListener(t, release);
+// Clicking the instrument takes keyboard focus back from the MIDI/text fields,
+// so Z..' and Q..O play notes immediately.
+device.addEventListener("pointerdown", () => {
+  const a = document.activeElement;
+  if (a && a.matches && a.matches("input, select, textarea")) a.blur();
+}, true);
 
 function drawKnob(k) { if (k.ind) k.ind.setAttribute("transform", `rotate(${angle[k.name]} ${k.x} ${k.y})`); }
 function turn(k, n) {
@@ -1606,21 +1617,44 @@ async function midiOn() {
   try {
     midiAccess = await navigator.requestMIDIAccess();
     const bind = () => {
-      for (const input of midiAccess.inputs.values()) {
-        input.onmidimessage = (e) => {
-          const d = e.data;
-          if (d.length >= 2 && d[0] >= 0x80 && d[0] < 0xF0) send({ type: "midi", data: [d[0], d[1], d[2] || 0] });
-        };
-      }
+      bindMidiIns();
       bindMidiOuts();
     };
     midiAccess.onstatechange = bind;
     bind();
-    const sel = document.getElementById("midi-out");
-    if (sel) sel.addEventListener("change", () => {
-      midiOutPort = midiAccess.outputs.get(sel.value) || null;
+    const outs = document.getElementById("midi-out");
+    if (outs) outs.addEventListener("change", () => {
+      midiOutPort = midiAccess.outputs.get(outs.value) || null;
+      outs.blur();                                  // hand the keyboard back to the device
+    });
+    const ins = document.getElementById("midi-in");
+    if (ins) ins.addEventListener("change", () => {
+      bindMidiIns();
+      ins.blur();
     });
   } catch { /* no permission: the panel only */ }
+}
+
+// fill the input picker; "(none)" isolates the emulator from Loom/DAW traffic
+function bindMidiIns() {
+  const sel = document.getElementById("midi-in");
+  if (!sel || !midiAccess) return;
+  const ins = [...midiAccess.inputs.values()];
+  const cur = sel.value;
+  const first = sel.dataset.init !== "1";
+  sel.dataset.init = "1";
+  sel.innerHTML = '<option value="">(none)</option>' +
+    ins.map((i) => `<option value="${i.id}">${i.name || i.id}</option>`).join("");
+  const pick = first
+    ? (ins.find((i) => i.id === cur) || ins[0] || null)
+    : (cur ? ins.find((i) => i.id === cur) || null : null);
+  sel.value = pick ? pick.id : "";
+  for (const input of ins) input.onmidimessage = null;
+  midiInPort = pick;
+  if (pick) pick.onmidimessage = (e) => {
+    const d = e.data;
+    if (d.length >= 2 && d[0] >= 0x80 && d[0] < 0xF0) send({ type: "midi", data: [d[0], d[1], d[2] || 0] });
+  };
 }
 
 // fill the output picker; keep the chosen port, else take the first one (the FM-1 when it is the only one)
