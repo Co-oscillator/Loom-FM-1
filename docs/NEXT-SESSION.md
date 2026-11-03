@@ -51,8 +51,9 @@ Status: source + emulator work committed and deployed; hardware validation still
    path is wired; the on-device trigger is not).
 4. **Phone transport** (later): USB-MIDI interface pair (phone OTG → DIN → Mac) or a **Pico
    USB-MIDI bridge**. Note: macOS cannot be a USB MIDI device and Android USB MIDI is host-only,
-   so a C-to-C cable does not work. BLE/network MIDI would need adding to Loom Android
-   (`MidiManager` is `android.media.midi` only).
+   so a C-to-C cable does not work. Loom Android now supports BLE-MIDI controllers through
+   Android's platform MIDI service (no custom GATT stack); network/RTP-MIDI is still not
+   implemented. BLE is control-only, so the FM-1 audio path remains USB.
 5. **Audio routing**: `Oboe setDeviceId()` to the FM-1's USB audio device, auto-pick when it is
    the only one, with a Loom settings override.
 6. **Safety checklist hardware pass** once a working unit exists (see `SAFETY-CHECKLIST.md`).

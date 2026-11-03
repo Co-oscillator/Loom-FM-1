@@ -11,15 +11,20 @@ already has most of the transport.
   MIDI CC **in** (`midi_control.c`: a fixed CC map + MIDI-learn to any parameter),
   and a full SysEx editor protocol for every parameter (`web/EDITOR_PROTOCOL.md`,
   `firmware/src/editor.c`).
-- **FM-1 does not** currently emit CC on knob/button movement, and it has **no BLE**
-  stack (BLE MIDI is stock-firmware-only). USB OTG is therefore the transport; BLE is
-  out of scope unless deliberately added.
+- **FM-1 does not** currently emit CC on knob/button movement, and Loom/Felucca
+  **does not enable the FM-1's Bluetooth radio**. The stock FM-1 firmware has BLE
+  MIDI, but it sends notes only (no CC, no clock). USB OTG is therefore the FM-1
+  transport; FM-1 BLE would need the JieLi BT stack integrated into Loom firmware.
 - **Loom Android** has a full MIDI stack (`com.groovebox.midi`: `MidiManager` with
   input/output devices, `MidiParser` for notes + CC, send/receive channels, MIDI
-  clock) and Oboe low-latency audio (output + input streams).
+  clock) and Oboe low-latency audio (output + input streams). It also supports
+  **BLE-MIDI controllers** through Android's platform MIDI service
+  (`MidiManager.openBluetoothDevice`); see `Loom Groovebox/docs/BLE-MIDI.md`.
 
-So the link is: **phone (USB host) ↔ FM-1 (USB device)** carrying MIDI both ways and
-digital audio one way (phone → FM-1).
+So the FM-1 link is: **phone (USB host) ↔ FM-1 (USB device)** carrying MIDI both ways
+and digital audio one way (phone → FM-1). BLE-MIDI is an optional **control-only**
+transport for other controllers (and, with stock firmware, FM-1 notes). It does not
+carry audio.
 
 ## Feature 1 — phone XY pad → FM-1 parameters
 
@@ -76,12 +81,14 @@ speakers over USB audio. The FM-1 stops being a synth in this mode.
 
 | Side | New work |
 |---|---|
-| FM-1 | Control-surface mode flag + MENU item; CC-out on knob/button; XY already covered by MIDI-learn; volume passthrough is just the phone scaling its master. |
-| Android | Route Oboe output to the FM-1's USB audio device id; XY pad + CC send; highlight layer + bank mapping; bind FM-1 CCs/notes to tracks via the existing MIDI stack. |
+| FM-1 | Control-surface mode flag + MENU item; CC-out on knob/button; XY already covered by MIDI-learn; volume passthrough is just the phone scaling its master. BLE needs the JieLi BT stack integrated (separate, larger project). |
+| Android | BLE-MIDI pairing is implemented (platform `openBluetoothDevice`); still to do: route Oboe output to the FM-1's USB audio device id; XY pad + CC send; highlight layer + bank mapping; bind FM-1 CCs/notes to tracks via the existing MIDI stack. |
 
-## Decisions (locked)
+## Decisions
 
-1. USB OTG only; no BLE for now.
+1. USB OTG is the FM-1 transport (MIDI + audio). Loom Android also supports
+   BLE-MIDI controllers as a control-only path; FM-1 BLE is still a separate
+   firmware project.
 2. Dedicated CC map (below).
 3. Mode switch = a persistent MENU setting plus a SysEx handshake.
 4. Audio: auto-pick the FM-1 as Loom's output when it is the only USB audio device and
@@ -148,8 +155,10 @@ sides know the mode took; the MENU setting persists it, the handshake overrides 
 The workbench has a **MIDI LINK** panel under the device:
 
 - **MIDI out** — pick a Web MIDI output. The emulator forwards the firmware's queued MIDI
-  (`web_midi_out`: notes/CC/clock) plus the control-surface CCs/notes to it. Point the phone's
-  Loom app at the computer's MIDI port (BLE or network MIDI) to test the link.
+  (`web_midi_out`: notes/CC/clock) plus the control-surface CCs/notes to it. On the Mac,
+  point Loom's desktop build at the same virtual port (IAC). Loom Android cannot see the
+  browser emulator directly (the emulator is not a BLE peripheral); use a BLE-MIDI
+  controller or the USB-MIDI interface bridge described in `NEXT-SESSION.md`.
 - **XY MOD pad** — drag to send CCs to the emulated FM-1 (via `web_midi`) and to the MIDI out.
   Defaults: X = CC 74 (cutoff), Y = CC 71 (resonance); set them to 20/21 for the reserved
   contract.
