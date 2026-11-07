@@ -27,7 +27,7 @@ Status: source + emulator work committed and deployed; hardware validation still
 4. **XY modulation pad** — canvas pad under the emulator, sends two CCs to the emulated FM-1 and
    the selected MIDI out; defaults X = CC 74 (cutoff), Y = CC 71 (resonance), editable to 20/21.
 5. **Firmware control-surface mode** (`FELUCCA_CTL`, off by default) — KNOB 1–4 → CC 22–25
-   (SCL held → 26–29), buttons → CC 102–111, keys → notes 53–79; `trk_note_on()` muted while
+   (SCL held → 26–29), buttons → CC 102–112, keys → notes 53–79; `trk_note_on()` muted while
    active. The emulator toggle calls `web_ctl_surface()`, so the workbench runs the real
    firmware path (not a JS mock).
 
@@ -61,8 +61,8 @@ Status: source + emulator work committed and deployed; hardware validation still
 ## CC map (contract both sides share)
 
 Continuous, CC 20–31: **20/21** XY X/Y (phone → FM-1); **22–25** KNOB 1–4; **26–29** KNOB 1–4
-with SCL; **30** bank scroll. Buttons, CC 102–111: FX 102, HOME 103, SAVE 104, ENV 105, LFO 106,
-EDIT 107, GLO 108, ARP 109, PLAY 110, REC 111 (127 = press, 0 = release). Keys = notes 53–79.
+with SCL; **30** bank scroll. Buttons, CC 102–112: FX 102, HOME 103, SAVE 104, ENV 105, LFO 106,
+EDIT 107, GLO 108, ARP 109, PLAY 110, REC 111, SEQ 112 (127 = press, 0 = release). Keys = notes 53–79.
 
 ## Useful commands
 

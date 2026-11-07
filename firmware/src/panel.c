@@ -53,7 +53,7 @@ static uint32_t panel_btn_of(uint32_t matrix_id)        /* label of a matrix but
  * stops playing locally. Off by default; the emulator sets it with web_ctl_surface(), the
  * hardware host will set it with the mode handshake. CC map: KNOB 1..4 = 22..25, SCL held =
  * 26..29; FX 102, HOME 103, SAVE 104, ENV 105, LFO 106, EDIT 107, GLO 108, ARP 109, PLAY 110,
- * REC 111; keys = notes 53..79 (F3..G5). FELUCCA_CTL: felucca.c / felucca_web.c define it;
+ * REC 111, SEQ 112; keys = notes 53..79 (F3..G5). FELUCCA_CTL: felucca.c / felucca_web.c define it;
  * the host tests that include panel.c do not, so the code compiles out there. */
 #ifdef FELUCCA_CTL
 static uint16_t ctl_knob[4] = {64, 64, 64, 64};
@@ -84,17 +84,24 @@ static void ctl_surface_enc(uint32_t role, int32_t steps)
 static uint32_t ctl_btn_prev;
 static void ctl_surface_buttons(uint32_t pressed)
 {
-    static const uint8_t CC[NB] = {102, 0, 105, 106, 107, 108, 103, 104, 109, 0, 110, 111, 0, 0};
+    /* pressed/released are matrix IDs; CC is indexed by the printed label, so
+     * translate the matrix bit back to its label before looking up the CC. */
+    static const uint8_t CC[NB] = {102, 0, 105, 106, 107, 108, 103, 104, 109, 112, 110, 111, 0, 0};
     uint32_t b, now = fm1_in.buttons, released = ctl_btn_prev & ~now;
     if (!ctl_surface) {
         ctl_btn_prev = now;
         return;
     }
     for (b = 0; b < NB; b++) {
-        if (!CC[b])
+        uint32_t label = panel_btn_of(b);
+        uint8_t cc;
+        if (label >= NB)
             continue;
-        if ((pressed >> b) & 1u) ctl_cc(CC[b], 127);
-        if ((released >> b) & 1u) ctl_cc(CC[b], 0);
+        cc = CC[label];
+        if (!cc)
+            continue;
+        if ((pressed >> b) & 1u) ctl_cc(cc, 127);
+        if ((released >> b) & 1u) ctl_cc(cc, 0);
     }
     ctl_btn_prev = now;
 }
