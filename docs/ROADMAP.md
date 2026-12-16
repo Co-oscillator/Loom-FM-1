@@ -1,6 +1,6 @@
 # Loom FM-1 / Loom integration roadmap
 
-Status: **active** — updated 2026-12-15.
+Status: **active** — updated 2026-12-16.
 
 Working test hardware now exists: a newer FM-1 with the UCUN UC25HQ80 flash
 (`0xB36014`), `m-bootloader 2.4`, and the M-Flasher recoverable bootloader.
@@ -31,6 +31,10 @@ Related documents:
 - [x] Android XY pad → FM-1: fixed CC 74/71 moves cutoff/resonance and release returns
       to 64; contract CC 20/21 MIDI Learn (CC 20) works; unplug/replug reconnects
       automatically with no latency change or Refresh needed.
+- [x] Physical FM-1 control surface (USB-C → Android Loom): MENU `CTL SURFACE` enters
+      mode; notes and CCs arrive; K1–K4 control the active box; reassignments persist per
+      bank; SELECT emits bank CC 30; every button/transport shortcut matches; booting in
+      control-surface mode and reconnecting work automatically; no loopback/stuck notes.
 - [x] Param/FX coverage across the pre-assigned engine and pedal banks, except the
       accepted 5-band EQ slider limitation below.
 - [x] Buttons and transport match the emulator/firmware contract on macOS Loom.
@@ -44,9 +48,11 @@ Related documents:
 - [x] Add the **SysEx mode handshake** handler (`F0 7D 54 01 <mode> F7`) in firmware.
 - [x] Emit **bank CC 30** from the SELECT encoder when control-surface mode is on.
 - [ ] Send the SysEx handshake from Loom Android/desktop when connecting to an FM-1.
-- [ ] Verify on hardware: K1–K4 normal and SCL-shifted mappings, the 2×2 knob layout,
-      ARP short press vs hold, button mappings including SEQ, transport, and CC 30.
-- [ ] Verify control-surface notes and button/knob CCs over USB-MIDI and TRS MIDI.
+- [x] Verify on hardware: K1–K4 normal mappings, per-bank reassignment persistence,
+      button mappings including SEQ, transport, CC 30 from SELECT, boot persistence,
+      and automatic reconnect.
+- [ ] Verify on hardware: SCL-shifted K1S–K4S mappings, ARP short press vs hold, and
+      control-surface notes/CCs over TRS MIDI.
 - [ ] Document the hardware workflow, including how to exit control-surface mode.
 
 ### P1 — Loom Android integration
@@ -56,8 +62,12 @@ Related documents:
       Play drawer shows `NO MAPPING` until PARAM or FX has been opened once.
 - [ ] Test Android BLE-MIDI input with a real controller: notes, channel-10 drums,
       CC input into the control surface, and auto-reconnect.
-- [ ] Android FM-1 audio path: `Oboe setDeviceId()` for the FM-1 USB audio device and
-      an output override in Settings.
+- [ ] **USB audio into the FM-1** (phone → FM-1): not implemented. The current UAC
+      function only streams the FM-1 master **to** the host (device→host capture); there
+      is no host→device audio sink or sampler input. Needed for phone audio through the
+      FM-1 and for USB-audio sampling into Loom FM-1.
+- [ ] Android FM-1 audio path once the firmware sink exists: `Oboe setDeviceId()` for the
+      FM-1 USB audio device and an output override in Settings.
 - [ ] Android → FM-1 over BLE or network/RTP-MIDI is not yet implemented; direct USB-C
       MIDI is verified above.
 - [ ] Optionally expose vertical sliders to the control-surface registry (would let
@@ -121,11 +131,11 @@ features are tested. Items will be filled in incrementally.
 - [x] Direct USB-C: Android sees FM-1; FM-1 live keys send notes to Android; Android
       XY pad controls FM-1 over fixed CC 74/71 and MIDI-learned CC 20; USB replug
       reconnects automatically.
+- [x] FM-1 control surface over USB-C: notes, CCs, banks, buttons, restart/reconnect.
+- [x] No loopback/stuck note reproduced with MIDI enabled in both directions.
 - [ ] FM-1 control surface over BLE-MIDI on a physical controller/device.
 - [ ] Note input regression: channel-10 pads, ghost-note filter, BLE reconnect.
-- [ ] Audio output routing if/when the USB audio path is implemented.
-- [ ] Investigate FM-1 stuck note during Android loopback test; retest with a non-MIDI
-      Loom track selected and FM-1 Mute Out on (before treating as firmware bug).
+- [ ] Audio output routing if/when the USB audio sink path is implemented.
 - [ ] Decide whether FM-1 sequencer playback should also emit USB MIDI note-out
       (currently only live keys/chord keys do).
 
@@ -133,9 +143,10 @@ features are tested. Items will be filled in incrementally.
 
 - [x] New-chip build boots, saves projects across power cycle, screen acceptable.
 - [x] M-Flasher recognizes the unit and download mode works.
-- [ ] Hardware control-surface trigger (MENU + SysEx), hardware CC 30.
+- [x] Hardware control-surface trigger (MENU), SysEx handler, hardware CC 30; boot mode
+      persistence and reconnect verified through Android Loom.
 - [ ] Loom loader red/green and interrupt/recovery checks listed under P2.
-- [ ] SCL + knob combos and timed long-press gestures.
+- [ ] SCL + knob combos, ARP short/long timing, and TRS MIDI on hardware.
 
 ## Accepted decisions / known limitations
 
@@ -148,4 +159,6 @@ features are tested. Items will be filled in incrementally.
   hardware.
 - Control-surface tempo sync is not automatic; Loom follows emulator MIDI clock only if
   Clock In is enabled and the emulator sends clock.
+- The first Android USB-MIDI connection/reconnect can take a few seconds while Android
+  enumerates the device; after that response is immediate.
 - FM-1 BLE-MIDI remains a separate, larger firmware project.
