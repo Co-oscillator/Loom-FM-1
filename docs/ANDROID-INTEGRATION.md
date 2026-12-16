@@ -95,7 +95,7 @@ speakers over USB audio. The FM-1 stops being a synth in this mode.
 | Side | New work |
 |---|---|
 | FM-1 | Control-surface mode flag + MENU item; CC-out on knob/button; XY already covered by MIDI-learn; volume passthrough is just the phone scaling its master. BLE needs the JieLi BT stack integrated (separate, larger project). |
-| Android | BLE-MIDI pairing is implemented (platform `openBluetoothDevice`); Loom Android/macOS currently have **no audio-output device selector** (Loom Pi added one). Route at OS level for testing, or add an output picker: Android Oboe `setDeviceId()` from `AudioManager` devices; macOS CoreAudio output device selection. Remaining: XY pad + CC send; highlight layer + bank mapping; bind FM-1 CCs/notes to tracks via the existing MIDI stack. |
+| Android | BLE-MIDI pairing is implemented (platform `openBluetoothDevice`). Android now has an **Audio Output** picker in Settings (Oboe `setDeviceId()` from `AudioManager` outputs; System default or any available output, including Felucca USB). Loom macOS still has no audio-output selector (only Loom Pi does); use macOS Sound output → Felucca for testing. Remaining: XY pad + CC send; highlight layer + bank mapping; bind FM-1 CCs/notes to tracks via the existing MIDI stack. |
 
 ## Decisions
 

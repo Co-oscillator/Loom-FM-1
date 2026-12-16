@@ -84,12 +84,15 @@ Related documents:
       valid USR slots, survives power cycle, and plays in SAMPLE/GRAIN/SLICE; level/clip meter and flash
       erase/program timing are acceptable. Test 48 kHz host behavior (host should resample to the fixed
       44.1 kHz playback stream).
-- [ ] **Loom output routing to the FM-1**: Loom Android and Loom macOS have no audio-output device
-      selector (that feature exists only in Loom Pi). For testing pass-through and USB sampling
-      without app changes, route audio at the OS level (macOS Sound output → Felucca; Android USB
-      audio routing / media output chooser). To select the FM-1 from inside Loom, add output-device
-      selection to Loom Android (Oboe `setDeviceId()` + device picker) and Loom macOS (CoreAudio
-      output device selection), modelled on Loom Pi; then auto-pick or remember the FM-1 device.
+- [x] **Loom Android output picker**: Settings → Interface → Audio Output lists Android's
+      `AudioManager` outputs (System default, speaker, Bluetooth, USB/Felucca, …), persists the
+      chosen device by type/product key, and routes Oboe output via `setDeviceId()` (restarting the
+      stream on change; falls back to default if the device is unavailable). Users can send Loom
+      audio to Felucca for FM-1 control-surface pass-through, or keep Loom audio on another output
+      while the FM-1 remains the control surface.
+- [ ] **Loom macOS output routing**: the macOS app still has no audio-output selector (only Loom Pi
+      has one). Use macOS Sound output → Felucca for testing, or add a CoreAudio output-device
+      picker modelled on the Android/Loom Pi work.
 - [ ] Android → FM-1 over BLE or network/RTP-MIDI is not yet implemented; direct USB-C
       MIDI is verified above.
 - [ ] Optionally expose vertical sliders to the control-surface registry (would let
