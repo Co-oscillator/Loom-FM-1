@@ -1,5 +1,7 @@
 # Loom FM-1
 
+![Loom FM-1 v1.8.6 splash screen](docs/loom-splash.png)
+
 [![License: GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-blue.svg)](LICENSE)
 
 | 5-Track Mixer (`1–4` + `D`) | Sample Tape Scrub (`SCRUB`) | Granular Cloud (`GRAIN`) |
