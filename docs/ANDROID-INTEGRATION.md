@@ -52,8 +52,7 @@ speakers over USB audio. The FM-1 stops being a synth in this mode.
 
 | FM-1 control | Loom Android action |
 |---|---|
-| Left system knob 1 | Scroll/navigate between Loom engines |
-| Left system knob 2 | Scroll the active knob-bank (which parameter set the 4+4 knobs control) |
+| SELECT | Scroll the active knob-bank (CC 30) |
 | MASTER (volume) | Phone master volume (scales the passthrough audio) |
 | KNOB 1..4 | Assignable parameters, bank 0 |
 | KNOB 1..4 + **SCL** (shift) | Assignable parameters, bank 1 (8 total) |
@@ -138,10 +137,11 @@ Notes on the FM-1's keyboard range go through Loom's existing note-to-track rout
 
 ### Mode handshake (SysEx)
 
-Phone → FM-1 to enter/exit control-surface mode. Proposed: a short vendor SysEx,
-`F0 7D 54 01 <mode> F7` (mode 1 = control surface, 0 = synth), handled as a new editor
-command (`firmware/src/editor.c`) or a small dedicated handler. The FM-1 acks so both
-sides know the mode took; the MENU setting persists it, the handshake overrides per session.
+Phone → FM-1 to enter/exit control-surface mode: the short vendor SysEx
+`F0 7D 54 01 <mode> F7` (mode 1 = control surface, 0 = synth). The firmware accepts it
+over USB-MIDI and updates the session mode; the persistent **MENU → MIDI → CTL SURFACE**
+setting stores the boot state. The current Loom Android build does not send the SysEx yet;
+use the MENU setting for hardware testing.
 
 ### XY pad behaviour (feature 1)
 
@@ -168,7 +168,8 @@ The workbench has a **MIDI LINK** panel under the device:
 
 The **firmware side is implemented** behind `FELUCCA_CTL` (`firmware/src/panel.c`,
 `ui_input.c`, `voice.c`): with `ctl_surface` set, the button, encoder and note edges emit the
-CCs/notes above through `midi_out_event`, and `trk_note_on` stops the local synth. The emulator's
-toggle sends `{type:"ctl_surface"}` to the worklet, which calls `web_ctl_surface()` — so the
-emulator exercises the real firmware path. The hardware-side trigger (a MENU setting plus the
-SysEx handshake) is still to be wired; the CC map above is the contract both sides share.
+CCs/notes above through `midi_out_event`, `trk_note_on` stops the local synth, and SELECT emits
+bank CC 30. The hardware trigger is the persistent **MENU → MIDI → CTL SURFACE** row (applied
+when the menu closes), plus the SysEx handshake above. The emulator's toggle sends
+`{type:"ctl_surface"}` to the worklet, which calls `web_ctl_surface()` — so the emulator
+exercises the real firmware path. The CC map above is the contract both sides share.

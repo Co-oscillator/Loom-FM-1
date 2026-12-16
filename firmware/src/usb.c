@@ -792,6 +792,11 @@ static void sysex_byte(uint8_t b)
         else if (usb.sx_len == 6u && usb.sysex[1] == 0x22 && usb.sysex[2] == 0x24 && usb.sysex[3] == 0x35 &&
                  usb.sysex[4] == 0x7F)
             usb.ota_req = 1;
+#ifdef FELUCCA_CTL
+        else if (usb.sx_len == 6u && usb.sysex[1] == 0x7Du && usb.sysex[2] == 0x54u &&
+                 usb.sysex[3] == 0x01u && usb.sysex[4] <= 1u)
+            ctl_sx_req = (uint8_t)(usb.sysex[4] + 1u);
+#endif
         else if (sx_collect && sx_pos) {
             sx_frame_len = sx_pos;
             RING_PUBLISH();

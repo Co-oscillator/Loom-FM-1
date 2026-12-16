@@ -468,6 +468,7 @@ static inline uint32_t swing_step_len(const track_t *t, uint32_t base, uint32_t 
 #define RING_PUBLISH() __asm__ volatile("" ::: "memory")   /* slot store before the index update */
 static volatile uint32_t fm1_ms;  /* milliseconds since boot (TIMER4-based, TIMER5 ISR in main.c) */
 static uint8_t ctl_surface;       /* control-surface mode: send MIDI, do not play (docs/ANDROID-INTEGRATION.md) */
+static volatile uint8_t ctl_sx_req; /* Loom control-surface handshake: 1 off, 2 on (usb.c -> ui_input.c) */
 /* boot-loop guard (main.c): two boots in a row that die in the first 30 s -> UBOOT */
 #define BOOTGUARD_MAGIC 0x42475244u
 struct { uint32_t magic, failed, pending; } bootguard __attribute__((section(".noinit")));

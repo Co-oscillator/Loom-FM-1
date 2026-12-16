@@ -178,6 +178,7 @@ static void fm1_main(void)
     fm1_input_init();
     fm1_adc_init();
     panel_init();
+    ctl_surface_apply();                      /* persisted MENU > MIDI > CTL SURFACE */
     felucca_init();
     master_boot();
     kb_boot_hold = 1;                         /* #137: no notes from the keys before the UI (seq.c keyboard_block) */

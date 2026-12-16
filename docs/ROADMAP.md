@@ -39,12 +39,13 @@ Related documents:
 
 ### P0 — Physical FM-1 control surface
 
-- [ ] Add a persistent hardware **MENU setting** to enter/leave control-surface mode.
-- [ ] Add the **SysEx mode handshake** so Loom can request control-surface mode and
-      know when both sides agree.
-- [ ] Emit **bank CC 30** when the FM-1 bank knob moves.
+- [x] Add a persistent hardware **MENU setting** to enter/leave control-surface mode
+      (`MENU → MIDI → CTL SURFACE`; applied when the menu closes and at boot).
+- [x] Add the **SysEx mode handshake** handler (`F0 7D 54 01 <mode> F7`) in firmware.
+- [x] Emit **bank CC 30** from the SELECT encoder when control-surface mode is on.
+- [ ] Send the SysEx handshake from Loom Android/desktop when connecting to an FM-1.
 - [ ] Verify on hardware: K1–K4 normal and SCL-shifted mappings, the 2×2 knob layout,
-      ARP short press vs hold, button mappings including SEQ, and transport.
+      ARP short press vs hold, button mappings including SEQ, transport, and CC 30.
 - [ ] Verify control-surface notes and button/knob CCs over USB-MIDI and TRS MIDI.
 - [ ] Document the hardware workflow, including how to exit control-surface mode.
 

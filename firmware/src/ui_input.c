@@ -1798,6 +1798,19 @@ static void ui_input(void)
     fx_usb_fixed = (ui_prefs & PREF_USB_FIXED) != 0u;   /* (MENU > USB LEVEL: fx.c, audio.c) */
     scope_mix = (ui_prefs2 & (PREF_SCOPE_MIX >> 16)) != 0u;   /* (MENU > SCOPE: fx.c, audio.c) */
     rp_apply();                                         /* (MENU > CLICK, CLICK LEVEL, COUNT-IN: click.c, seq.c) */
+#ifdef FELUCCA_CTL
+    if (ctl_sx_req) {                                   /* Loom SysEx handshake: F0 7D 54 01 <mode> F7 */
+        uint32_t mode = (uint32_t)(ctl_sx_req - 1u);
+        ctl_sx_req = 0;
+        if (mode)
+            ui_prefs2 |= (uint8_t)(PREF_CTL >> 16);
+        else
+            ui_prefs2 &= (uint8_t)~(PREF_CTL >> 16);
+        ctl_surface_set(mode);
+        panic_req = 0xFFu;
+        ui.force = 1;
+    }
+#endif
     if (!ui.menu)
         usb_serial_apply();                             /* (MENU > USB SERIAL: when the menu has closed) */
     settings_later_poll();                              /* (#197: LIST / FAV written once the view is left or idle) */

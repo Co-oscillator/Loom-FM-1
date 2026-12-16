@@ -492,6 +492,7 @@ static void menu_close(void)
 {
     settings_save();                                   /* palette / panel table, if changed */
     ui.menu = 0;
+    ctl_surface_apply();                               /* MENU > MIDI > CTL SURFACE takes effect now */
     ui.force = 1;
     go_home();
 }

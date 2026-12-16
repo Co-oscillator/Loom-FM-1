@@ -57,6 +57,7 @@ static uint32_t panel_btn_of(uint32_t matrix_id)        /* label of a matrix but
  * the host tests that include panel.c do not, so the code compiles out there. */
 #ifdef FELUCCA_CTL
 static uint16_t ctl_knob[4] = {64, 64, 64, 64};
+static uint8_t ctl_bank;
 static uint32_t ctl_notes;
 static void ctl_cc(uint32_t cc, uint32_t v)
 {
@@ -67,12 +68,27 @@ static void ctl_note(uint32_t note, uint32_t on)
     midi_out_event(on ? (0x09u | 0x90u << 8 | (note & 0x7Fu) << 16 | 100u << 24)
                       : (0x08u | 0x80u << 8 | (note & 0x7Fu) << 16));
 }
-static void ctl_surface_set(uint32_t on) { ctl_surface = on != 0; }
+static void ctl_surface_set(uint32_t on)
+{
+    ctl_surface = on != 0;
+    if (ctl_surface)
+        ctl_bank = 0;
+}
 static void ctl_surface_enc(uint32_t role, int32_t steps)
 {
     int32_t v;
     uint32_t k;
-    if (!ctl_surface || role < EN_K1 || role > EN_K4 || !steps)
+    if (!ctl_surface || !steps)
+        return;
+    if (role == EN_SELECT) {                           /* Loom bank scroll */
+        v = (int32_t)ctl_bank + steps * 4;
+        if (v < 0) v = 0;
+        if (v > 127) v = 127;
+        ctl_bank = (uint8_t)v;
+        ctl_cc(30u, (uint32_t)ctl_bank);
+        return;
+    }
+    if (role < EN_K1 || role > EN_K4)
         return;
     k = role - EN_K1;
     v = (int32_t)ctl_knob[k] + steps * 4;
@@ -118,6 +134,8 @@ static void ctl_surface_notes(uint32_t pressed)
         if ((pressed >> k) & 1u) ctl_note(53u + k, 1);
     ctl_notes = now;
 }
+#else
+static void ctl_surface_set(uint32_t on) { ctl_surface = on != 0; }
 #endif
 
 /* steps of a role, + = clockwise */
