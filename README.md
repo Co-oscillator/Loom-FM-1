@@ -27,6 +27,8 @@ Archived roadmap and future-hardware notes: [`ROADMAP.md`](ROADMAP.md). Hardware
 >
 > **Update screens and risk.** The loader shows **red** while it is writing (do not disconnect) and **green** when it is safe, and it flashes red with a **RECONNECT** message if the cable comes loose; after 30 s without a host it drops into the mask-ROM UBOOT recovery on its own. The loader writes **only the app area**, never the flash head, and verifies the package before erasing. The **first install** (stock → Loom) is the one that first puts the Loom loader onto the device; **later updates reuse that frozen loader and change only the app**, so they are lower risk. A real failure, photos, and the full safety notes are in [`docs/HARDWARE-FAILURE.md`](docs/HARDWARE-FAILURE.md).
 
+> **Newer FM-1 units.** Units sold from late 2026 (usually with an M-VAVE logo under the screen) can use a UCUN UC25HQ80 flash chip (JEDEC ID `0xB36014`) instead of the original Puya P25Q80 (`0x856014`). Loom accepts both IDs, sends the full stock ST7789V panel setup for the newer panels, and allows longer flash erase/page-write waits. Rescue or flashing tools must also know `0xB36014`; current M-Flasher/M-Bootloader builds do.
+
 ---
 
 ## Upstream Felucca Documentation & Reference
