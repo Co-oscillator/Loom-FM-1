@@ -281,6 +281,19 @@ static uint32_t layer_gesture(uint32_t now, uint32_t combo)
     uint32_t *t0 = &ui.ly_t0, l = ui.ly;
     if (!l)
         return 0;
+#ifdef FELUCCA_CTL
+    if (ctl_surface && l == LAYER_SCL) {             /* control surface: SCL is the knob shift, not the SCL layer */
+        if (ly_down(l)) {
+            if (combo)
+                *t0 |= LY_COMBO;                     /* (a shifted knob moved: let go without the SCL page) */
+            return 0;
+        }
+        if (*t0 & LY_COMBO) {
+            layer_let_go(1);
+            return 0;
+        }
+    }
+#endif
     if (!layer_allowed()) {
         *t0 |= LY_DEAD;
         ui.lock = 0;                                    /* (the menu, a dialog, NAME: the lock closes) */

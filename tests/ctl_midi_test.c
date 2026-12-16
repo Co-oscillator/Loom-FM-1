@@ -1,0 +1,155 @@
+/* SPDX-License-Identifier: GPL-3.0-only
+ * Copyright (C) 2026 Leo Kuroshita (@kurogedelic), Hügelton Instruments */
+/* Control-surface MIDI OUT (seq.c seq_note_on/off, panel.c): keys, arpeggiator, sequencer and
+ * panic note-offs in control-surface mode (local voices silent), sequencer MIDI OUT in normal
+ * mode, and SCL held as the knob shift without opening the local SCL layer. */
+#define UI_TEST_NO_MAIN 1
+#define FELUCCA_CTL 1
+#include "ui_test.c"
+
+static uint32_t pkts[4096];
+static uint32_t npkts;
+static void drain(void)
+{
+    while (mo_r != mo_w && npkts < 4096u)
+        pkts[npkts++] = midi_out_q[mo_r++ % MQ];
+}
+static int on_is(uint32_t p, uint32_t ch, uint32_t note, uint32_t vel)
+{
+    return (p & 0xFFu) == 0x09u && ((p >> 8) & 0xFFu) == (0x90u | ch) &&
+           ((p >> 16) & 0xFFu) == note && ((p >> 24) & 0xFFu) == vel;
+}
+static int off_is(uint32_t p, uint32_t ch, uint32_t note)
+{
+    return (p & 0xFFu) == 0x08u && ((p >> 8) & 0xFFu) == (0x80u | ch) &&
+           ((p >> 16) & 0xFFu) == note;
+}
+static void setup(uint32_t ctl)
+{
+    ui_power_on();
+    ctl_surface = ctl;
+    usb.config = 1;
+    mo_r = mo_w = 0;
+    npkts = 0;
+}
+
+static void key_test(void)
+{
+    static const uint32_t K = 7;                       /* C4 */
+    uint32_t expect;
+    setup(1);
+    expect = kb_map(&trk[0], K);
+    key_down(K);
+    frame();                                           /* also runs ui_input (the old raw key path) */
+    drain();
+    check("control surface key: one mapped note-on only (no raw duplicate), no local voice",
+          npkts == 1u && on_is(pkts[0], trk_midi_ch(0), expect, 100u) && gates() == 0u);
+    npkts = 0;
+    key_up(K);
+    frame();
+    drain();
+    check("control surface key release: one matching note-off", npkts == 1u && off_is(pkts[0], trk_midi_ch(0), expect));
+}
+
+static void arp_test(void)
+{
+    track_t *t = &trk[0];
+    uint32_t period, i;
+    setup(1);
+    t->p[P_AMODE] = AM_UP;
+    t->p[P_AOCT] = 1;
+    t->p[P_QUANT] = 0;
+    t->p[P_AHOLD] = 0;
+    period = div_samples((uint32_t)t->p[P_ARATE]);
+    key_down(7);                                       /* C4 */
+    drain();
+    check("ARP on: holding a key sends nothing raw to MIDI OUT", npkts == 0u && t->nheld == 1u && gates() == 0u);
+    arp_tick(t, period);
+    drain();
+    check("ARP on: its generated note goes to MIDI OUT (not the raw key), local synth silent",
+          npkts == 1u && on_is(pkts[0], trk_midi_ch(0), t->arp_note, 100u) && on_is(pkts[0], trk_midi_ch(0), 60u, 100u) &&
+          gates() == 0u);
+    npkts = 0;
+    for (i = 0; i < 3u; i++) {
+        arp_tick(t, period);
+        drain();
+    }
+    {
+        uint32_t on = 0, off = 0;
+        for (i = 0; i < npkts; i++) {
+            on += on_is(pkts[i], trk_midi_ch(0), 60u, 100u) || on_is(pkts[i], trk_midi_ch(0), 72u, 100u);
+            off += off_is(pkts[i], trk_midi_ch(0), 60u) || off_is(pkts[i], trk_midi_ch(0), 72u);
+        }
+        check("ARP keeps sending its stepped notes and note-offs (octave range)", on >= 2u && off >= 2u);
+    }
+    npkts = 0;
+    key_up(7);
+    arp_tick(t, period * 4u);
+    drain();
+    check("ARP key release ends the note on MIDI OUT", npkts >= 1u && !t->arp_phys && !t->nheld && gates() == 0u);
+}
+
+static void seq_test(uint32_t ctl)
+{
+    track_t *t = &trk[0];
+    setup(ctl);
+    t->p[P_SLEN] = 16;
+    t->p[P_SDIV] = 2;
+    t->step[0] = (step_t){{60}, 1, ST_NOTE, 0, 100};
+    seq_start();
+    events_block(CTL);
+    drain();
+    check(ctl ? "control surface sequencer: step note goes to MIDI OUT, local voices stay silent"
+              : "normal sequencer: step note goes to MIDI OUT and the local synth plays it",
+          npkts >= 1u && on_is(pkts[0], trk_midi_ch(0), 60u, 100u) && (ctl ? gates() == 0u : gates() > 0u));
+    if (ctl) {
+        uint32_t i, off = 0;
+        npkts = 0;
+        panic_req = 1u;
+        events_block(CTL);
+        drain();
+        for (i = 0; i < npkts; i++)
+            off += off_is(pkts[i], trk_midi_ch(0), 60u);
+        check("control surface panic sends the sequencer note-off (no stuck Loom note)", off >= 1u && gates() == 0u);
+    } else {
+        npkts = 0;
+        seq_stop();
+        drain();
+        check("normal sequencer stop sends the note-off", npkts >= 1u && off_is(pkts[0], trk_midi_ch(0), 60u) && gates() == 0u);
+    }
+}
+
+static void scl_shift_test(void)
+{
+    int16_t before[P_COUNT];
+    setup(1);
+    memcpy(before, trk[0].p, sizeof before);
+    btn_down(B_SCL);
+    frames(500);                                       /* beyond HOLD: the local SCL layer must not open */
+    check("control surface: holding SCL does not open the local SCL layer", ui.layer == 0u && ui.page == 0u);
+    turn(EN_K1, 1);
+    drain();
+    check("control surface: SCL + K1 sends CC 26 (shifted knob) and leaves FM-1 parameters alone",
+          npkts == 1u && (pkts[0] & 0xFFu) == 0x0Bu && ((pkts[0] >> 8) & 0xFFu) == 0xB0u &&
+          ((pkts[0] >> 16) & 0x7Fu) == 26u && ((pkts[0] >> 24) & 0x7Fu) > 64u &&
+          !memcmp(before, trk[0].p, sizeof before));
+    btn_up(B_SCL);
+    frame();
+    npkts = 0;
+    frame();
+    drain();
+    /* after a shift turn the release does not open the scale page (the turn was a combo) */
+    check("control surface: releasing SCL after a shift turn leaves the page as it was", ui.page == 0u);
+}
+
+int main(void)
+{
+    setvbuf(stdout, NULL, _IONBF, 0);
+    key_test();
+    arp_test();
+    seq_test(1);
+    seq_test(0);
+    scl_shift_test();
+    printf("control-surface MIDI test done\n");
+    return 0;
+}

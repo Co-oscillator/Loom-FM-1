@@ -38,6 +38,8 @@ Related documents:
       mode; notes and CCs arrive; K1–K4 control the active box; reassignments persist per
       bank; SELECT steps tracks via CC 30; every button/transport shortcut matches; booting in
       control-surface mode and reconnecting work automatically; no loopback/stuck notes.
+- [ ] Hardware check: FM-1 ARP/sequencer/SCl chord notes drive Loom with the local synth muted;
+      SCL held + K1–K4 shifts Loom knobs without editing FM-1 scales (OCT± stay octaves).
 - [x] Param/FX coverage across the pre-assigned engine and pedal banks, except the
       accepted 5-band EQ slider limitation below.
 - [x] Buttons and transport match the emulator/firmware contract on macOS Loom.
@@ -167,8 +169,10 @@ features are tested. Items will be filled in incrementally.
 - [ ] Note input regression: channel-10 pads, ghost-note filter, BLE reconnect.
 - [ ] Audio output routing to FM-1 USB device: OS-level routing works without app changes; in-app
       selection exists only in Loom Pi, not Loom Android/macOS.
-- [ ] Decide whether FM-1 sequencer playback should also emit USB MIDI note-out
-      (currently only live keys/chord keys do).
+- [x] FM-1 sequencer, arpeggiator, chord progression and strum notes emit USB MIDI note-out
+      (through `seq.c seq_note_on/seq_note_off`); in control-surface mode the local synth is
+      skipped and Loom plays those generated notes. Normal mode still plays them locally too.
+      Panic / stop / mode changes send matching note-offs.
 
 ### FM-1 hardware
 

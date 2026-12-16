@@ -68,7 +68,6 @@ static void uac_out_follow_ctl(void)                   /* control-surface mode: 
 #endif
 #ifdef FELUCCA_CTL
 static uint16_t ctl_knob[4] = {64, 64, 64, 64};
-static uint32_t ctl_notes;
 static void ctl_cc(uint32_t cc, uint32_t v)
 {
     midi_out_event(0x0Bu | 0xB0u << 8 | (cc & 0x7Fu) << 16 | (v & 0x7Fu) << 24);
@@ -128,19 +127,6 @@ static void ctl_surface_buttons(uint32_t pressed)
         if ((released >> b) & 1u) ctl_cc(cc, 0);
     }
     ctl_btn_prev = now;
-}
-static void ctl_surface_notes(uint32_t pressed)
-{
-    uint32_t k, now, off;
-    if (!ctl_surface)
-        return;
-    now = fm1_in.notes;
-    off = ctl_notes & ~now;
-    for (k = 0; k < 27u; k++)
-        if ((off >> k) & 1u) ctl_note(53u + k, 0);
-    for (k = 0; k < 27u; k++)
-        if ((pressed >> k) & 1u) ctl_note(53u + k, 1);
-    ctl_notes = now;
 }
 #else
 static void ctl_surface_set(uint32_t on)

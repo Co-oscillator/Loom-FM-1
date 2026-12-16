@@ -2,7 +2,9 @@
  * Copyright (C) 2026 Leo Kuroshita (@kurogedelic), Hügelton Instruments */
 /* Keyboard, scale, arpeggiator, sequencer and transport.
  * Everything here runs in the audio ISR, once per CTL-sample block, and
- * ends in trk_note_on / trk_note_off: engines never see where a note came from.
+ * ends in seq_note_on / seq_note_off (which send the note to MIDI OUT and,
+ * unless control-surface mode is on, into the local voices): engines never
+ * see where a note came from.
  * Four tracks, one transport: every track's pattern loops on its own LEN / DIV /
  * SWING / GATE (polymeter). The keys play the selected track; MIDI IN by MENU > MIDI > MIDI IN (G_ROUTE):
  * CH1-4 (0) channels 1..4 play parts 1..4, channels 5..16 are ignored (midi_control.c midi_event); SEL (1)
@@ -61,8 +63,29 @@ static int32_t midi_base(void)
     uint32_t r = (uint32_t)song.g[G_ROUTE];
     return r == 1u ? -1 : r ? (int32_t)(r - 1u) * 4 : 0;
 }
-/* MIDI channel 0..15 of track i (keys -> MIDI out): its channel in ROUT's block (SEL, CH1-4: 1..4) */
+/* MIDI channel 0..15 of track i (notes -> MIDI out): its channel in ROUT's block (SEL, CH1-4: 1..4) */
 static uint32_t trk_midi_ch(uint32_t i) { return (midi_base() > 0 ? (uint32_t)midi_base() : 0u) + i % NTRK; }
+
+/* Every note the FM-1 generates (keys, chords, progression strums, arpeggiator, sequencer, step
+ * preview) ends in seq_note_on / seq_note_off. MIDI OUT is sent here, so the host receives the
+ * notes that actually sound after ARP / CHRD / QNT / the sequencer (not the raw held keys before
+ * them), on the track's MIDI channel and with its velocity; control-surface mode mutes the local
+ * synth and lets Loom play these notes. Notes queued during an engine fade are replayed in
+ * voice.c (engine_block) directly, not here, so they are not sent twice. */
+static void seq_note_on(track_t *t, uint32_t note, uint32_t vel)
+{
+    uint32_t mc = trk_midi_ch(trk_index(t));
+    midi_out_event(0x09u | (0x90u | mc) << 8 | (note & 0x7Fu) << 16 | (vel > 127u ? 127u : vel) << 24);
+    if (!ctl_surface)
+        trk_note_on(t, note, vel);
+}
+static void seq_note_off(track_t *t, uint32_t note)
+{
+    uint32_t mc = trk_midi_ch(trk_index(t));
+    midi_out_event(0x08u | (0x80u | mc) << 8 | (note & 0x7Fu) << 16);
+    if (!ctl_surface)
+        trk_note_off(t, note);
+}
 
 static int drum_track(const track_t *t) { return ENGINES[eng_idx(t->eng_req)] == &ENG_DRUM; }
 
@@ -242,7 +265,7 @@ static __attribute__((noinline)) void arp_chord_off(track_t *t, int rec)   /* th
         if (t->arp_ch[i]) {
             if (rec)
                 rec_release(t, t->arp_ch[i]);
-            trk_note_off(t, t->arp_ch[i]);
+            seq_note_off(t, t->arp_ch[i]);
             t->arp_ch[i] = 0;
         }
 }
@@ -265,7 +288,7 @@ static __attribute__((noinline)) void arp_chord(track_t *t, const uint32_t *list
             t->arp_ch[i - 1u] = (uint8_t)nt;
         if (rec_on(t))
             rec_note(t, nt, 100);
-        trk_note_on(t, nt, 100);
+        seq_note_on(t, nt, 100);
     }
 }
 
@@ -273,7 +296,7 @@ static void arp_silence(track_t *t)              /* the sounding arp note(s) end
 {
     if (t->arp_ch[0] | t->arp_ch[1] | t->arp_ch[2])
         arp_chord_off(t, 0);
-    trk_note_off(t, t->arp_note);
+    seq_note_off(t, t->arp_note);
     t->arp_note = 0;
 }
 
@@ -281,7 +304,7 @@ static void arp_off(track_t *t)                  /* the sounding arp note(s) end
 {
     if (t->arp_ch[0] | t->arp_ch[1] | t->arp_ch[2])
         arp_chord_off(t, rec_on(t));
-    trk_note_off(t, t->arp_note);
+    seq_note_off(t, t->arp_note);
     if (rec_on(t))
         rec_release(t, t->arp_note);
     t->arp_note = 0;
@@ -529,7 +552,7 @@ static __attribute__((noinline)) void arp_fire(track_t *t, uint32_t period)
         }
         if (rec_on(t))
             rec_note(t, t->arp_note, 100);           /* recording: what the arp plays */
-        trk_note_on(t, t->arp_note, 100);
+        seq_note_on(t, t->arp_note, 100);
     }
 }
 
@@ -763,7 +786,7 @@ static void input_on(track_t *t, uint32_t note, uint32_t vel)
     if (t->p[P_AMODE])
         arp_add(t, note);
     else
-        trk_note_on(t, note, vel);
+        seq_note_on(t, note, vel);
 }
 
 static int midi_note_held(const track_t *t, uint32_t note);
@@ -780,7 +803,7 @@ static void input_off(track_t *t, uint32_t note)
     }
     rec_release(t, note);
     arp_remove(t, note);                            /* both: the note may have started in the */
-    trk_note_off(t, note);                          /* other mode (ARP switched while held) */
+    seq_note_off(t, note);                          /* other mode (ARP switched while held) */
 }
 
 /* the effect of key k in the FX layer (PF_N none): the white keys F3 .. G5 the map's (perf_map: the settings,
@@ -844,14 +867,13 @@ static __attribute__((noinline)) void perf_key_remap(void)
 static void key_on(uint32_t k, track_t *t)
 {
     in_key = (uint8_t)(k + 1u);                     /* (the arp and chord build keep the key) */
-    uint32_t n = chord_build(t, kb_note[k], kb_chord[k]), i, mc = trk_midi_ch(trk_index(t));
+    uint32_t n = chord_build(t, kb_note[k], kb_chord[k]), i;
     kb_chn[k] = 0;
     for (i = 0; i < n; i++) {
         uint32_t x = kb_chord[k][i];
         if (midi_local_held(t, x))
             continue;
         input_on(t, x, 100);
-        midi_out_event(0x09u | (0x90u | mc) << 8 | x << 16 | 100u << 24);
     }
     in_key = 0;
     kb_chn[k] = (uint8_t)n;
@@ -861,14 +883,13 @@ static void key_on(uint32_t k, track_t *t)
 /* key k is up: the notes it started end, but those another key still holds */
 static void key_off(uint32_t k, track_t *t)
 {
-    uint32_t n = kb_chn[k], i, mc = trk_midi_ch(trk_index(t));
+    uint32_t n = kb_chn[k], i;
     kb_chn[k] = 0;
     for (i = 0; i < n; i++) {
         uint32_t x = kb_chord[k][i];
         if (midi_local_held(t, x))
             continue;
         input_off(t, x);
-        midi_out_event(0x08u | (0x80u | mc) << 8 | x << 16);
     }
 }
 
@@ -928,7 +949,6 @@ static void key_scl_chord_on(uint32_t k, track_t *t)
     chord_last[k_trk].n = (uint8_t)(cnt > CHORD_MAX ? CHORD_MAX : cnt);
     chord_last[k_trk].gen++;
 
-    uint32_t mc = trk_midi_ch(k_trk);
     kb_scl_trk[k] = (uint8_t)k_trk;
 
     if (p < 8u) {
@@ -938,8 +958,7 @@ static void key_scl_chord_on(uint32_t k, track_t *t)
         for (uint32_t i = 0; i < cnt; i++) {
             int32_t nt = clamp((int32_t)ch->notes[i] + 12 * (int32_t)song.octave, 0, 127);
             kb_scl_notes[k][i] = (uint8_t)nt;
-            trk_note_on(t, (uint32_t)nt, 100);
-            midi_out_event(0x09u | (0x90u | mc) << 8 | (uint32_t)nt << 16 | 100u << 24);
+            seq_note_on(t, (uint32_t)nt, 100);
             if (rec_on(t))
                 rec_note(t, (uint32_t)nt, 100);
         }
@@ -954,8 +973,7 @@ static void key_scl_chord_on(uint32_t k, track_t *t)
             kb_scl_cnt[k] = 1;
             int32_t nt = clamp((int32_t)ch->notes[0] + 12 * (int32_t)song.octave, 0, 127);
             kb_scl_notes[k][0] = (uint8_t)nt;
-            trk_note_on(t, (uint32_t)nt, 100);
-            midi_out_event(0x09u | (0x90u | mc) << 8 | (uint32_t)nt << 16 | 100u << 24);
+            seq_note_on(t, (uint32_t)nt, 100);
             if (rec_on(t))
                 rec_note(t, (uint32_t)nt, 100);
         } else {
@@ -975,8 +993,7 @@ static void key_scl_chord_on(uint32_t k, track_t *t)
 
             /* Play note 0 immediately */
             uint32_t nt0 = kb_strum[k].notes[0];
-            trk_note_on(t, nt0, 100);
-            midi_out_event(0x09u | (0x90u | mc) << 8 | nt0 << 16 | 100u << 24);
+            seq_note_on(t, nt0, 100);
             if (rec_on(t))
                 rec_note(t, nt0, 100);
             kb_strum[k].played[0] = 1;
@@ -989,13 +1006,11 @@ static void key_scl_chord_off(uint32_t k)
 {
     if (!kb_scl_chord[k]) return;
     track_t *t = &trk[kb_scl_trk[k]];
-    uint32_t mc = trk_midi_ch(kb_scl_trk[k]);
 
     if (kb_scl_chord[k] == 1) {
         for (uint32_t i = 0; i < kb_scl_cnt[k]; i++) {
             uint32_t nt = kb_scl_notes[k][i];
-            trk_note_off(t, nt);
-            midi_out_event(0x08u | (0x80u | mc) << 8 | nt << 16);
+            seq_note_off(t, nt);
             if (rec_on(t))
                 rec_release(t, nt);
         }
@@ -1004,8 +1019,7 @@ static void key_scl_chord_off(uint32_t k)
         for (uint32_t i = 0; i < kb_strum[k].count; i++) {
             if (kb_strum[k].played[i]) {
                 uint32_t nt = kb_strum[k].notes[i];
-                trk_note_off(t, nt);
-                midi_out_event(0x08u | (0x80u | mc) << 8 | nt << 16);
+                seq_note_off(t, nt);
                 if (rec_on(t))
                     rec_release(t, nt);
             }
@@ -1024,10 +1038,8 @@ static void loom_strum_tick(uint32_t n)
             budget -= kb_strum[sk].timer_samples;
             uint32_t idx = kb_strum[sk].next_idx;
             track_t *st_trk = &trk[kb_strum[sk].trk];
-            uint32_t st_mc = trk_midi_ch(kb_strum[sk].trk);
             uint32_t st_nt = kb_strum[sk].notes[idx];
-            trk_note_on(st_trk, st_nt, 100);
-            midi_out_event(0x09u | (0x90u | st_mc) << 8 | st_nt << 16 | 100u << 24);
+            seq_note_on(st_trk, st_nt, 100);
             if (rec_on(st_trk))
                 rec_note(st_trk, st_nt, 100);
             kb_strum[sk].played[idx] = 1;
@@ -1147,7 +1159,7 @@ static void seq_release(track_t *t)
 {
     uint32_t i;
     for (i = 0; i < t->seq_n; i++)
-        trk_note_off(t, t->seq_notes[i]);
+        seq_note_off(t, t->seq_notes[i]);
     t->seq_n = 0;
     t->seq_hold = 0;
     t->slide_glide = 0;                             /* live MONO / LEG keys must not glide after it */
@@ -1258,13 +1270,13 @@ static __attribute__((noinline)) void seq_step(track_t *t, const step_t *s, uint
         seq_release(t);
     for (i = 0; i < m; i++)
         if (!((sk >> i) & 1u))
-            trk_note_on(t, nn[i], vv[i]);
+            seq_note_on(t, nn[i], vv[i]);
     if (slide_in)                                   /* release what is not held over */
         for (i = 0; i < t->seq_n; i++) {
             for (j = 0; j < m && nn[j] != t->seq_notes[i]; j++)
                 ;
             if (j == m)
-                trk_note_off(t, t->seq_notes[i]);
+                seq_note_off(t, t->seq_notes[i]);
         }
     t->seq_n = 0;
     for (i = 0; i < m; i++)
@@ -1575,6 +1587,12 @@ static void events_block(uint32_t n)
     for (i = 0; i < NTRK; i++) {
         track_t *t = &trk[i];
         if ((pr >> i) & 1u) {
+            if (t->arp_note)
+                arp_silence(t);                      /* MIDI OUT note-offs for the arp / chords */
+            seq_release(t);                           /* .. and the sounding sequencer notes */
+            for (uint32_t pk = 0; pk < 27u; pk++)
+                if (kb_scl_trk[pk] == i && kb_scl_chord[pk])
+                    key_scl_chord_off(pk);            /* SCL chord progression / strum notes */
             midi_forget_track(i);
             trk_all_off(t);
             t->nheld = 0;

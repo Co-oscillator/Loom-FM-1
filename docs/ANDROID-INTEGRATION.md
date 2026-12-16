@@ -69,7 +69,7 @@ speakers over USB audio. The FM-1 stops being a synth in this mode.
 | SELECT | Previous / next track (CC 30 relative step) |
 | MASTER (volume) | Phone master volume (scales the passthrough audio) |
 | KNOB 1..4 | Assignable parameters, bank 0 |
-| KNOB 1..4 + **SCL** (shift) | Assignable parameters, bank 1 (8 total) |
+| KNOB 1..4 + **SCL** (shift) | Assignable parameters, bank 1 (controls 5–8 of the active box, 8 total) |
 | FX | FX screen |
 | HOME | Play screen |
 | SAVE | Save project dialogue |
@@ -184,10 +184,16 @@ The workbench has a **MIDI LINK** panel under the device:
   emit CC 22–25 (SCL held: 26–29), and the keys emit notes F3 (53)..G5 (79), all to the MIDI out.
 
 The **firmware side is implemented** behind `FELUCCA_CTL` (`firmware/src/panel.c`,
-`ui_input.c`, `voice.c`): with `ctl_surface` set, the button, encoder and note edges emit the
-CCs/notes above through `midi_out_event`, `trk_note_on` stops the local synth, and SELECT emits
-relative track steps on CC 30 (OCT− / OCT+ stay octave buttons and emit no CC). The hardware
-trigger is the persistent **MENU → MIDI → CTL SURFACE** row (applied
+`ui_input.c`, `seq.c`, `voice.c`): with `ctl_surface` set, buttons emit CCs through `midi_out_event`,
+SELECT emits relative track steps on CC 30 (OCT− / OCT+ stay octave buttons and emit no CC), and
+**every generated note** — keys after CHRD/QNT, SCL chord progression/strum, the arpeggiator and the
+sequencer — is sent to MIDI OUT by `seq.c seq_note_on`/`seq_note_off`; the local synth is skipped
+for those notes, so Loom plays exactly what the FM-1 would have played (its arp patterns, rate,
+octave range and step sequences now drive Loom too). In control-surface mode SCL held is the
+K1–K4 shift (`CC 26–29`) and does not open the FM-1 SCL layer or change FM-1 scales; a tap still
+opens the SCL page. In normal mode the same generated notes also go to MIDI OUT while the local
+synth plays. Panic / mode changes send the matching note-offs. The hardware trigger is the
+persistent **MENU → MIDI → CTL SURFACE** row (applied
 when the menu closes), plus the SysEx handshake above. The emulator's toggle sends
 `{type:"ctl_surface"}` to the worklet, which calls `web_ctl_surface()` — so the emulator
 exercises the real firmware path. The CC map above is the contract both sides share.
