@@ -1,5 +1,8 @@
 # Next session — handoff (2026-11-01)
 
+> **Historical.** This was written when no FM-1 was available. See
+> [`ROADMAP.md`](ROADMAP.md) for the current working-hardware status and remaining work.
+
 Status: source + emulator work committed and deployed; hardware validation still blocked
 (no working FM-1). This note is the starting point for the next session.
 
