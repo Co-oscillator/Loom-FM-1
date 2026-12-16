@@ -26,6 +26,11 @@ Related documents:
       Mappings/status, and FM-1 UI visibility setting.
 - [x] Android XY pad: drag values and release-to-64; full-screen tap-to-open modal with
       side controls and close icon.
+- [x] Android ↔ FM-1 over direct USB-C: Android sees the FM-1 MIDI device; live FM-1
+      keys send notes into Android; Android XY pad sends CCs into FM-1.
+- [x] Android XY pad → FM-1: fixed CC 74/71 moves cutoff/resonance and release returns
+      to 64; contract CC 20/21 MIDI Learn (CC 20) works; unplug/replug reconnects
+      automatically with no latency change or Refresh needed.
 - [x] Param/FX coverage across the pre-assigned engine and pedal banks, except the
       accepted 5-band EQ slider limitation below.
 - [x] Buttons and transport match the emulator/firmware contract on macOS Loom.
@@ -52,8 +57,8 @@ Related documents:
       CC input into the control surface, and auto-reconnect.
 - [ ] Android FM-1 audio path: `Oboe setDeviceId()` for the FM-1 USB audio device and
       an output override in Settings.
-- [ ] Android → FM-1 MIDI transport for the XY pad (USB-MIDI bridge or BLE) is not yet
-      implemented.
+- [ ] Android → FM-1 over BLE or network/RTP-MIDI is not yet implemented; direct USB-C
+      MIDI is verified above.
 - [ ] Optionally expose vertical sliders to the control-surface registry (would let
       the 5-band EQ expose actual bands instead of only MIX).
 - [ ] Decide whether the FM-1 UI visibility setting should also hide the Settings
@@ -112,9 +117,16 @@ features are tested. Items will be filled in incrementally.
 - [x] Build/install debug APK; drawer, bank bar, K badges, toggle, and XY modal.
 - [x] FM-1 UI toggle off → drawer/bars/badges hidden; survives restart; CC range released.
 - [x] XY drag values update and release returns to 64.
+- [x] Direct USB-C: Android sees FM-1; FM-1 live keys send notes to Android; Android
+      XY pad controls FM-1 over fixed CC 74/71 and MIDI-learned CC 20; USB replug
+      reconnects automatically.
 - [ ] FM-1 control surface over BLE-MIDI on a physical controller/device.
 - [ ] Note input regression: channel-10 pads, ghost-note filter, BLE reconnect.
 - [ ] Audio output routing if/when the USB audio path is implemented.
+- [ ] Investigate FM-1 stuck note during Android loopback test; retest with a non-MIDI
+      Loom track selected and FM-1 Mute Out on (before treating as firmware bug).
+- [ ] Decide whether FM-1 sequencer playback should also emit USB MIDI note-out
+      (currently only live keys/chord keys do).
 
 ### FM-1 hardware
 
