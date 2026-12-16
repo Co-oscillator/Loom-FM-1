@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-only
  * Host test of the USB sampling recorder (usb.c UAC OUT ring + usb_sample_ctrl.c): slot erase,
  * 44.1 kHz stereo -> 22.05 kHz mono IMA ADPCM, page writes, CRC/header commit, auto-stop,
- * discard/error paths and the 2 KiB ring overrun. No hardware: simulated NOR flash. */
+ * discard/error paths and the 2 KiB ring overrun; plus the panel's control-surface button CC
+ * map (panel.c FELUCCA_CTL, including OCT- / OCT+ -> CC 113 / 114). No hardware: simulated NOR flash. */
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -78,6 +79,15 @@ static uint32_t st_crc32_add(uint32_t c, const void *p, uint32_t n)
 
 #define FELUCCA_FLASH 1
 #include "../firmware/src/usb_sample_ctrl.c"
+
+/* Control-surface button map (panel.c FELUCCA_CTL): FX..SEQ, OCT- -> CC 113, OCT+ -> CC 114. */
+enum { NPALETTES = 1 };
+enum { UI_GREY_INDEX = 0 };
+static int32_t fm1_enc_take(uint32_t e) { (void)e; return 0; }
+static uint32_t palette_from_stored(uint32_t v) { return v; }
+static void palette_set(uint32_t p) { (void)p; }
+#define FELUCCA_CTL 1
+#include "../firmware/src/panel.c"
 
 static int fails;
 static void check(const char *what, int ok)
@@ -241,6 +251,43 @@ int main(void)
     usb_rec_discard();
     usb_rec_close();
     check("slot remains empty after the failed take", !usr_nz[0] && sim_flash[base] == 0xFFu);
+
+    /* control-surface button CCs, including OCT- / OCT+ = previous / next track */
+    memset(&usb, 0, sizeof usb);
+    usb.config = 1;
+    mo_r = mo_w = 0;
+    panel_init();
+    ctl_surface_set(1);
+    check("control-surface mode switches the UAC OUT sink to pass-through", ctl_surface && uac_out.sink == 2u);
+    {
+        static const uint8_t want[NB] = {102, 0, 105, 106, 107, 108, 103, 104, 109, 112, 110, 111, 113, 114};
+        int map_ok = 1;
+        for (uint32_t b = 0; b < NB; b++) {
+            uint32_t bit = 1u << panel.btn[b];
+            if (!want[b]) {
+                fm1_in.buttons = bit;
+                ctl_surface_buttons(bit);
+                ctl_surface_buttons(0);
+                map_ok &= mo_r == mo_w;
+                continue;
+            }
+            fm1_in.buttons = bit;
+            ctl_surface_buttons(bit);
+            int hit = mo_r != mo_w && midi_out_q[mo_r % MQ] == (0x0Bu | 0xB0u << 8 | (uint32_t)want[b] << 16 | 127u << 24);
+            mo_r = mo_w;
+            fm1_in.buttons = 0;
+            ctl_surface_buttons(0);
+            int rel = mo_r != mo_w && midi_out_q[mo_r % MQ] == (0x0Bu | 0xB0u << 8 | (uint32_t)want[b] << 16);
+            mo_r = mo_w;
+            map_ok &= hit && rel;
+        }
+        check("control-surface buttons map to CC 102..114 (OCT- 113, OCT+ 114), press and release", map_ok);
+    }
+    ctl_surface_set(0);
+    check("leaving control-surface mode stops pass-through and CC output", !ctl_surface && uac_out.sink == 0u);
+    fm1_in.buttons = 0;
+    ctl_surface_buttons(1u << panel.btn[B_OCTUP]);
+    check("buttons emit nothing while control-surface mode is off", mo_r == mo_w);
 
     printf(fails ? "USB SAMPLE TEST FAILED (%d)\n" : "usb_sample: all ok\n", fails);
     return fails != 0;

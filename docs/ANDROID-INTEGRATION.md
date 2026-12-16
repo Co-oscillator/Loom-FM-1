@@ -126,7 +126,7 @@ messages.
 | 30 | FM-1 → phone | bank scroll (absolute 0–127, wraps) |
 | 31 | — | spare |
 
-### Buttons / transport — CC 102–112 (standard "undefined" range)
+### Buttons / transport — CC 102–114 (standard "undefined" range)
 
 Momentary: value 127 = press, 0 = release.
 
@@ -143,6 +143,8 @@ Momentary: value 127 = press, 0 = release.
 | 110 | PLAY/STOP |
 | 111 | REC |
 | 112 | SEQ |
+| 113 | OCT− (previous track) |
+| 114 | OCT+ (next track) |
 
 ### Keys
 
@@ -177,7 +179,7 @@ The workbench has a **MIDI LINK** panel under the device:
 - **XY MOD pad** — drag to send CCs to the emulated FM-1 (via `web_midi`) and to the MIDI out.
   Defaults: X = CC 74 (cutoff), Y = CC 71 (resonance); set them to 20/21 for the reserved
   contract.
-- **Control surface (FM-1 → app)** — when on, the emulator's buttons emit CC 102–112, K1–K4
+- **Control surface (FM-1 → app)** — when on, the emulator's buttons emit CC 102–114, K1–K4
   emit CC 22–25 (SCL held: 26–29), and the keys emit notes F3 (53)..G5 (79), all to the MIDI out.
 
 The **firmware side is implemented** behind `FELUCCA_CTL` (`firmware/src/panel.c`,
