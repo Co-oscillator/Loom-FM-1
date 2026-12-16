@@ -1214,6 +1214,39 @@ footer small { font-size: 11px; opacity: .8; }
       </div>
     </div>
 
+    <!-- ARTICLE 10: LOOM ANDROID AS A MODULATION SOURCE -->
+    <div class="mag-card">
+      <div class="mag-content">
+        <h4>📱 Using Loom for Android as a Modulation Source</h4>
+        <p>Your Android phone can act as a two-axis modulation controller for the FM-1 over a standard USB-C OTG data cable. Loom Groovebox for Android includes a <strong>MIDI XY Pad</strong> that sends two continuous MIDI CCs (X and Y) on channel 1 to every enabled MIDI output, so it can drive FM-1 parameters without any extra hardware controller.</p>
+        <div class="mag-grid">
+          <div class="mag-pill"><strong>Connect:</strong> Plug the FM-1 into the phone with a USB-C OTG data cable. The FM-1 enumerates as a class-compliant USB MIDI device; in Loom Android open <strong>Settings</strong> and scroll to <strong>MIDI Devices</strong>; make sure the FM-1 is enabled as a MIDI output.</div>
+          <div class="mag-pill"><strong>Open the Pad:</strong> In Loom Android go to <strong>Settings → MIDI XY Pad</strong> (scroll down to the MIDI section). Drag the pad to send X/Y CCs; release snaps both axes back to <code>64</code> (centre). Tap the pad to open the large full-screen version with a close button.</div>
+          <div class="mag-pill"><strong>Quick Test (CC 74 / 71):</strong> Select <code>20 / 21</code> for the integration contract, or use the FM-1's fixed CC map instead: <code>CC 74</code> = current engine's brightness / cutoff and <code>CC 71</code> = resonance. On a standard FM-1 sound, choosing <code>74 / 71</code> lets the pad sweep cutoff and resonance immediately with no mapping step.</div>
+          <div class="mag-pill"><strong>Learn Any Two Parameters (CC 20 / 21):</strong> On the FM-1 hold <strong>GLO</strong> and press <strong>D4</strong> to turn MIDI LEARN on. Turn the FM-1 knob of the first parameter you want to modulate, then drag the Loom XY pad so X sends <code>CC 20</code> (the header confirms, e.g. <code>CC20 -&gt; T1 CUT</code>). Turn another knob and move Y (<code>CC 21</code>) to map the second axis. Press <strong>OCT+</strong> or <strong>GLO + D4</strong> to finish; <strong>OCT−</strong> clears the picked parameter's CC, and <strong>MENU → MIDI → LEARN CLEAR</strong> clears all learned CCs. Up to 16 mappings are kept with the FM-1 settings.</div>
+          <div class="mag-pill"><strong>Routing &amp; Channels:</strong> The XY Pad sends on MIDI channel 1. With the FM-1's default <strong>MENU → MIDI → MIDI IN → CH1-4</strong> route, channel 1 controls track 1; use <strong>ROUT = SEL</strong> if you want channel 1 to follow the currently selected FM-1 track. Learned CCs are channel-agnostic once received.</div>
+          <div class="mag-pill"><strong>Best Mode:</strong> Use the XY pad as a modulation source while the FM-1 is in normal synth mode (<code>CTL SURFACE OFF</code>). In control-surface mode the FM-1's local synth is muted and Loom Android is the sound source, so the pad is mainly useful for mapping FM-1-generated arp/chord parameters or switching back to normal mode for hands-on synth sweeps.</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ARTICLE 11: FM-1 AS A CONTROL SURFACE FOR LOOM ANDROID -->
+    <div class="mag-card">
+      <div class="mag-content">
+        <h4>🔌 Using the FM-1 as a Control Surface for Loom for Android</h4>
+        <p>With <strong>CTL SURFACE</strong> enabled, the FM-1 stops playing its internal synth and becomes a USB MIDI control surface for Loom Groovebox on Android. Loom synthesizes and sequences the music; the FM-1 sends knob, encoder, button and performance-note MIDI events, and can also play the phone's audio through its own speaker or headphones over the same USB-C cable. The FM-1 screen changes to a <strong>LOOM CONTROL</strong> display showing <code>K1</code>–<code>K4</code> (or <code>K5</code>–<code>K8</code> while <strong>SCL</strong> is held as shift).</p>
+        <div class="mag-grid">
+          <div class="mag-pill"><strong>Enable Control Surface Mode:</strong> On the FM-1 hold <strong>HOME</strong> for the menu, go to <strong>MENU → MIDI → CTL SURFACE</strong> and set it to <strong>ON</strong>. The mode is stored and restored at boot. To return to normal synth operation set it back to <strong>OFF</strong>.</div>
+          <div class="mag-pill"><strong>Connect &amp; Audio Routing:</strong> Connect the FM-1 to Android with a USB-C OTG cable. In Loom Android enable the FM-1 as a MIDI input under <strong>Settings → MIDI Devices</strong>. To hear Loom through the FM-1, open <strong>Settings → Interface → Audio Output</strong>, tap <strong>REFRESH</strong>, and select <strong>Felucca</strong> (USB FM-1). Choose System default or another output if you want FM-1 controls while audio stays on the phone or Bluetooth speaker. The FM-1 <strong>MASTER</strong> knob attenuates the USB audio pass-through.</div>
+          <div class="mag-pill"><strong>K1–K4 / SCL Shift:</strong> KNOB 1–4 control the first four assignable Loom parameters of the active on-screen box (CC 22–25). Hold <strong>SCL</strong> and turn K1–K4 to send CC 26–29 for controls 5–8 of that box; the FM-1 display shows <code>K5</code>–<code>K8</code> while SCL is held. In control-surface mode SCL does not open the FM-1 scale layer or change FM-1 scales. Empty shift slots can be assigned to any Loom parameter with FM-1 MIDI LEARN.</div>
+          <div class="mag-pill"><strong>SELECT Knob:</strong> Turn <strong>SELECT</strong> to step to the previous / next Loom track (CC 30 relative steps, wrapping). Use Loom's FM-1 bank bar (<code>‹</code> <code>›</code>) on the Param/FX screen to choose which box the four knobs address.</div>
+          <div class="mag-pill"><strong>Buttons:</strong> <code>FX</code> = FX screen · <code>HOME</code> = Play screen · <code>SAVE</code> = save dialog · <code>ENV</code>/<code>LFO</code> = Patch screen · <code>EDIT</code> = Param screen · <code>GLO</code> = Settings · <code>ARP</code> = arp popup (long-press toggles arp on/off) · <code>PLAY</code> = Loom transport · <code>REC</code> = Loom record · <code>SEQ</code> = Sequencer. <code>OCT−</code> / <code>OCT+</code> keep their octave role for the FM-1 keys/arp (they are no longer track-select buttons).</div>
+          <div class="mag-pill"><strong>Keys, Chords &amp; Arp:</strong> The FM-1 keyboard sends notes to the selected Loom track, including CHRD/QNT scale and chord mapping, SCL chord progression/strum, and the FM-1 arpeggiator's pattern, rate, octave range and chord progression — so Loom's synth plays exactly what the FM-1 would have played. In control-surface mode the FM-1's internal sequencer's recorded steps are ignored; use Loom Android's own sequencer for sequencing.</div>
+          <div class="mag-pill"><strong>Screen &amp; Menu:</strong> The control-surface display replaces the FM-1 local page with <code>K1</code>–<code>K4</code> / <code>K5</code>–<code>K8</code> knob labels and the <code>LOOM CONTROL</code> status; holding <strong>HOME</strong> still opens the FM-1 menu so you can turn CTL SURFACE off or adjust other settings. Exit control-surface mode (or change the setting) to edit FM-1 local synth and scale pages.</div>
+        </div>
+      </div>
+    </div>
+
     <!-- LOOM ECOSYSTEM LINKS -->
     <div class="mag-links-card">
       <h4 style="margin:0 0 6px; font-size:16px; color:#5fe08a;">🌐 Explore the Complete Loom Ecosystem</h4>

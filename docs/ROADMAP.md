@@ -53,6 +53,8 @@ Related documents:
 - [x] Add the **SysEx mode handshake** handler (`F0 7D 54 01 <mode> F7`) in firmware.
 - [x] Emit **track-select CC 30** from the SELECT encoder when control-surface mode is on
       (relative around 64; Loom wraps previous / next track; OCT− / OCT+ stay octave buttons).
+- [x] Control-surface **LOOM CONTROL** display: `K1`–`K4` knob labels, switching to `K5`–`K8`
+      while SCL (shift) is held. Android parameter names are not sent yet (fallback labels).
 - [ ] Send the SysEx handshake from Loom Android/desktop when connecting to an FM-1.
 - [x] Verify on hardware: K1–K4 normal mappings, per-bank reassignment persistence,
       button mappings including SEQ, transport, SELECT track steps, boot persistence,

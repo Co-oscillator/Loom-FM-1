@@ -193,8 +193,10 @@ the FM-1's internal sequencer is ignored** (recorded steps send no MIDI OUT; Loo
 sequencer is the only sequencer), while in normal mode sequencer steps also go to MIDI OUT
 alongside the local synth. In control-surface mode SCL held is the
 K1–K4 shift (`CC 26–29`) and does not open the FM-1 SCL layer or change FM-1 scales; a tap still
-opens the SCL page. In normal mode the same generated notes also go to MIDI OUT while the local
-synth plays. Panic / mode changes send the matching note-offs. The hardware trigger is the
+opens the SCL page. The FM-1 display switches to a **LOOM CONTROL** screen showing `K1`–`K4`
+(`K5`–`K8` while SCL is held); Loom parameter labels are not sent over SysEx yet. In normal mode
+the same generated notes also go to MIDI OUT while the local synth plays. Panic / mode changes
+send the matching note-offs. The hardware trigger is the
 persistent **MENU → MIDI → CTL SURFACE** row (applied
 when the menu closes), plus the SysEx handshake above. The emulator's toggle sends
 `{type:"ctl_surface"}` to the worklet, which calls `web_ctl_surface()` — so the emulator
