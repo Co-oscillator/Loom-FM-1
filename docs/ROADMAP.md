@@ -31,6 +31,9 @@ Related documents:
 - [x] Android XY pad → FM-1: fixed CC 74/71 moves cutoff/resonance and release returns
       to 64; contract CC 20/21 MIDI Learn (CC 20) works; unplug/replug reconnects
       automatically with no latency change or Refresh needed.
+- [ ] Loom Android/macOS output-device selector: not present in these apps (only Loom Pi has one).
+- [ ] USB audio hardware verification (v1.8.4.6): macOS has enumerated Felucca as an audio device;
+      verify the playback output stream, control-surface pass-through, and USB sampling.
 - [x] Physical FM-1 control surface (USB-C → Android Loom): MENU `CTL SURFACE` enters
       mode; notes and CCs arrive; K1–K4 control the active box; reassignments persist per
       bank; SELECT emits bank CC 30; every button/transport shortcut matches; booting in
@@ -81,8 +84,12 @@ Related documents:
       valid USR slots, survives power cycle, and plays in SAMPLE/GRAIN/SLICE; level/clip meter and flash
       erase/program timing are acceptable. Test 48 kHz host behavior (host should resample to the fixed
       44.1 kHz playback stream).
-- [ ] Android FM-1 audio path: route Loom's Oboe output to the FM-1 USB audio device (for example
-      `setDeviceId()` and/or system USB audio routing) and add an output override in Settings.
+- [ ] **Loom output routing to the FM-1**: Loom Android and Loom macOS have no audio-output device
+      selector (that feature exists only in Loom Pi). For testing pass-through and USB sampling
+      without app changes, route audio at the OS level (macOS Sound output → Felucca; Android USB
+      audio routing / media output chooser). To select the FM-1 from inside Loom, add output-device
+      selection to Loom Android (Oboe `setDeviceId()` + device picker) and Loom macOS (CoreAudio
+      output device selection), modelled on Loom Pi; then auto-pick or remember the FM-1 device.
 - [ ] Android → FM-1 over BLE or network/RTP-MIDI is not yet implemented; direct USB-C
       MIDI is verified above.
 - [ ] Optionally expose vertical sliders to the control-surface registry (would let
@@ -151,7 +158,8 @@ features are tested. Items will be filled in incrementally.
 - [ ] USB audio into FM-1: host sees UAC playback device; control-surface pass-through; non-control-surface sampling into USR slots and playback.
 - [ ] FM-1 control surface over BLE-MIDI on a physical controller/device.
 - [ ] Note input regression: channel-10 pads, ghost-note filter, BLE reconnect.
-- [ ] Audio output routing to FM-1 USB device (Oboe output override / system route).
+- [ ] Audio output routing to FM-1 USB device: OS-level routing works without app changes; in-app
+      selection exists only in Loom Pi, not Loom Android/macOS.
 - [ ] Decide whether FM-1 sequencer playback should also emit USB MIDI note-out
       (currently only live keys/chord keys do).
 
