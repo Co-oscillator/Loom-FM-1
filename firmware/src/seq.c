@@ -86,6 +86,22 @@ static void seq_note_off(track_t *t, uint32_t note)
     if (!ctl_surface)
         trk_note_off(t, note);
 }
+/* Sequencer playback notes: in control-surface mode Loom does the sequencing, so the FM-1's
+ * recorded pattern is ignored (no MIDI OUT, no local synth note). seq_sent remembers whether
+ * the track's sounding step notes were emitted so stop/panic/mode changes release only those. */
+static uint8_t seq_sent[NTRK];
+static void seq_step_note_on(track_t *t, uint32_t note, uint32_t vel)
+{
+    if (ctl_surface)
+        return;
+    seq_note_on(t, note, vel);
+    seq_sent[trk_index(t)] = 1;
+}
+static void seq_step_note_off(track_t *t, uint32_t note)
+{
+    if (seq_sent[trk_index(t)])
+        seq_note_off(t, note);
+}
 
 static int drum_track(const track_t *t) { return ENGINES[eng_idx(t->eng_req)] == &ENG_DRUM; }
 
@@ -1157,9 +1173,11 @@ static void seq_start(void)
 
 static void seq_release(track_t *t)
 {
-    uint32_t i;
-    for (i = 0; i < t->seq_n; i++)
-        seq_note_off(t, t->seq_notes[i]);
+    uint32_t i, id = trk_index(t);
+    if (seq_sent[id])
+        for (i = 0; i < t->seq_n; i++)
+            seq_note_off(t, t->seq_notes[i]);
+    seq_sent[id] = 0;
     t->seq_n = 0;
     t->seq_hold = 0;
     t->slide_glide = 0;                             /* live MONO / LEG keys must not glide after it */
@@ -1270,13 +1288,13 @@ static __attribute__((noinline)) void seq_step(track_t *t, const step_t *s, uint
         seq_release(t);
     for (i = 0; i < m; i++)
         if (!((sk >> i) & 1u))
-            seq_note_on(t, nn[i], vv[i]);
+            seq_step_note_on(t, nn[i], vv[i]);
     if (slide_in)                                   /* release what is not held over */
         for (i = 0; i < t->seq_n; i++) {
             for (j = 0; j < m && nn[j] != t->seq_notes[i]; j++)
                 ;
             if (j == m)
-                seq_note_off(t, t->seq_notes[i]);
+                seq_step_note_off(t, t->seq_notes[i]);
         }
     t->seq_n = 0;
     for (i = 0; i < m; i++)

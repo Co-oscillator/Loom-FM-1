@@ -169,10 +169,14 @@ features are tested. Items will be filled in incrementally.
 - [ ] Note input regression: channel-10 pads, ghost-note filter, BLE reconnect.
 - [ ] Audio output routing to FM-1 USB device: OS-level routing works without app changes; in-app
       selection exists only in Loom Pi, not Loom Android/macOS.
-- [x] FM-1 sequencer, arpeggiator, chord progression and strum notes emit USB MIDI note-out
-      (through `seq.c seq_note_on/seq_note_off`); in control-surface mode the local synth is
-      skipped and Loom plays those generated notes. Normal mode still plays them locally too.
-      Panic / stop / mode changes send matching note-offs.
+- [x] FM-1 arpeggiator, chord progression and strum notes emit USB MIDI note-out in control-surface
+      mode (through `seq.c seq_note_on/seq_note_off`; local synth skipped) so Loom plays those
+      generated notes. In control-surface mode the FM-1 sequencer's recorded steps are ignored
+      (no MIDI OUT; Loom Android owns sequencing). In normal mode sequencer steps also emit MIDI
+      out alongside the local synth. Panic / stop / mode changes send matching note-offs.
+- [ ] Map the FM-1 sequencer controls to Loom Android's sequencer (or mirror the FM-1 pattern
+      over baked into parameters); all FM-1 step/knob/transport controls have Loom counterparts
+      but the protocol/UI mapping is a larger feature.
 
 ### FM-1 hardware
 

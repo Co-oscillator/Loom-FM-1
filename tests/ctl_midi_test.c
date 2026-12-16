@@ -99,23 +99,36 @@ static void seq_test(uint32_t ctl)
     seq_start();
     events_block(CTL);
     drain();
-    check(ctl ? "control surface sequencer: step note goes to MIDI OUT, local voices stay silent"
+    check(ctl ? "control surface: the FM-1 sequencer's recorded step note is ignored (no MIDI OUT, no local voice)"
               : "normal sequencer: step note goes to MIDI OUT and the local synth plays it",
-          npkts >= 1u && on_is(pkts[0], trk_midi_ch(0), 60u, 100u) && (ctl ? gates() == 0u : gates() > 0u));
+          ctl ? (npkts == 0u && gates() == 0u)
+              : (npkts >= 1u && on_is(pkts[0], trk_midi_ch(0), 60u, 100u) && gates() > 0u));
     if (ctl) {
-        uint32_t i, off = 0;
         npkts = 0;
         panic_req = 1u;
         events_block(CTL);
         drain();
-        for (i = 0; i < npkts; i++)
-            off += off_is(pkts[i], trk_midi_ch(0), 60u);
-        check("control surface panic sends the sequencer note-off (no stuck Loom note)", off >= 1u && gates() == 0u);
+        check("control surface: ignored sequencer notes send no stray note-off on panic", npkts == 0u && gates() == 0u);
     } else {
         npkts = 0;
         seq_stop();
         drain();
         check("normal sequencer stop sends the note-off", npkts >= 1u && off_is(pkts[0], trk_midi_ch(0), 60u) && gates() == 0u);
+        /* leaving normal mode while a step note is held: the change must release the MIDI note */
+        setup(0);
+        t->p[P_SLEN] = 16;
+        t->p[P_SDIV] = 2;
+        t->step[0] = (step_t){{60}, 1, ST_NOTE, 0, 100};
+        seq_start();
+        events_block(CTL);
+        drain();
+        ctl_surface = 1;
+        npkts = 0;
+        panic_req = 1u;
+        events_block(CTL);
+        drain();
+        check("switching normal -> control surface releases the held sequencer note on MIDI OUT",
+              npkts >= 1u && off_is(pkts[0], trk_midi_ch(0), 60u) && gates() == 0u);
     }
 }
 

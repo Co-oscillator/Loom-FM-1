@@ -186,10 +186,12 @@ The workbench has a **MIDI LINK** panel under the device:
 The **firmware side is implemented** behind `FELUCCA_CTL` (`firmware/src/panel.c`,
 `ui_input.c`, `seq.c`, `voice.c`): with `ctl_surface` set, buttons emit CCs through `midi_out_event`,
 SELECT emits relative track steps on CC 30 (OCT− / OCT+ stay octave buttons and emit no CC), and
-**every generated note** — keys after CHRD/QNT, SCL chord progression/strum, the arpeggiator and the
-sequencer — is sent to MIDI OUT by `seq.c seq_note_on`/`seq_note_off`; the local synth is skipped
-for those notes, so Loom plays exactly what the FM-1 would have played (its arp patterns, rate,
-octave range and step sequences now drive Loom too). In control-surface mode SCL held is the
+every generated performance note — keys after CHRD/QNT, SCL chord progression/strum and the
+arpeggiator — is sent to MIDI OUT by `seq.c seq_note_on`/`seq_note_off`; the local synth is skipped
+for those notes, so Loom plays exactly what the FM-1 would have played. In **control-surface mode
+the FM-1's internal sequencer is ignored** (recorded steps send no MIDI OUT; Loom Android's
+sequencer is the only sequencer), while in normal mode sequencer steps also go to MIDI OUT
+alongside the local synth. In control-surface mode SCL held is the
 K1–K4 shift (`CC 26–29`) and does not open the FM-1 SCL layer or change FM-1 scales; a tap still
 opens the SCL page. In normal mode the same generated notes also go to MIDI OUT while the local
 synth plays. Panic / mode changes send the matching note-offs. The hardware trigger is the
