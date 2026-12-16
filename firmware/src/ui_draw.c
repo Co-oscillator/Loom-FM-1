@@ -1792,6 +1792,9 @@ static void style_apply(void)
 }
 
 static void ui_draw_page(uint32_t counting);
+#if FELUCCA_UAC_OUT
+static void usb_ui_draw(void);
+#endif
 static void ui_draw(void)
 {
     static uint8_t counting;
@@ -1813,6 +1816,12 @@ static void ui_draw_page(uint32_t counting)
         draw_head();
         return;
     }
+#if FELUCCA_UAC_OUT
+    if (usb_rec_view()) {
+        usb_ui_draw();
+        return;
+    }
+#endif
     if (ui.menu) {
         if (!ux.mono && !ux.light)
             ux_theme_engine(0xFA20, 0x07FF); /* Loom Orange in settings menu */

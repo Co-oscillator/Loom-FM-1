@@ -62,12 +62,27 @@ Related documents:
       Play drawer shows `NO MAPPING` until PARAM or FX has been opened once.
 - [ ] Test Android BLE-MIDI input with a real controller: notes, channel-10 drums,
       CC input into the control surface, and auto-reconnect.
-- [ ] **USB audio into the FM-1** (phone → FM-1): not implemented. The current UAC
-      function only streams the FM-1 master **to** the host (device→host capture); there
-      is no host→device audio sink or sampler input. Needed for phone audio through the
-      FM-1 and for USB-audio sampling into Loom FM-1.
-- [ ] Android FM-1 audio path once the firmware sink exists: `Oboe setDeviceId()` for the
-      FM-1 USB audio device and an output override in Settings.
+- [x] **USB audio into the FM-1** (host → FM-1, UAC1 playback stream on EP4 OUT, stereo 44.1 kHz PCM16):
+      the descriptors expose both the existing 44.1/48 kHz device→host capture stream and the new
+      host→device playback stream. Firmware host tests cover the new descriptors (`usb_desc_test`,
+      `uac_test`) and the sampling recorder (`usb_sample_test`).
+- [x] **Control-surface mode = live pass-through only**: the audio ISR consumes the UAC OUT ring
+      with 44.1 kHz ↔ 44.1176 kHz interpolation, applies MASTER, and mixes into the DAC path after
+      the USB capture tap (no loopback to the host). Sampling is refused/aborted while CTL SURFACE is ON.
+- [x] **Non-control-surface mode = USB sampling only**: `MENU → AUDIO → USB SAMPLE` opens an overlay
+      (slot select, overwrite confirm, REC/stop, meter, SAVE/discard). Incoming stereo 44.1 kHz is
+      mixed to mono, decimated 2:1 to 22.05 kHz and IMA-ADPCM encoded into USR1–USR3 (one zone,
+      C4 root, full keyboard, ~7.4 s per 80 KiB slot). Flash pages stream during capture; the USB
+      OUT endpoint is polled during flash page-program waits; the slot header/CRC is written last
+      on SAVE. Cancelled/failed takes leave the slot empty. Playback/chopping uses the existing
+      SAMPLE / GRAIN / SLICE engines unchanged.
+- [ ] **Verify USB audio on hardware**: host (macOS/Android) sees the FM-1 USB output; control-surface
+      pass-through audio audible/stable on speaker and headphones; sampling from phone/computer produces
+      valid USR slots, survives power cycle, and plays in SAMPLE/GRAIN/SLICE; level/clip meter and flash
+      erase/program timing are acceptable. Test 48 kHz host behavior (host should resample to the fixed
+      44.1 kHz playback stream).
+- [ ] Android FM-1 audio path: route Loom's Oboe output to the FM-1 USB audio device (for example
+      `setDeviceId()` and/or system USB audio routing) and add an output override in Settings.
 - [ ] Android → FM-1 over BLE or network/RTP-MIDI is not yet implemented; direct USB-C
       MIDI is verified above.
 - [ ] Optionally expose vertical sliders to the control-surface registry (would let
@@ -133,9 +148,10 @@ features are tested. Items will be filled in incrementally.
       reconnects automatically.
 - [x] FM-1 control surface over USB-C: notes, CCs, banks, buttons, restart/reconnect.
 - [x] No loopback/stuck note reproduced with MIDI enabled in both directions.
+- [ ] USB audio into FM-1: host sees UAC playback device; control-surface pass-through; non-control-surface sampling into USR slots and playback.
 - [ ] FM-1 control surface over BLE-MIDI on a physical controller/device.
 - [ ] Note input regression: channel-10 pads, ghost-note filter, BLE reconnect.
-- [ ] Audio output routing if/when the USB audio sink path is implemented.
+- [ ] Audio output routing to FM-1 USB device (Oboe output override / system route).
 - [ ] Decide whether FM-1 sequencer playback should also emit USB MIDI note-out
       (currently only live keys/chord keys do).
 
@@ -147,6 +163,7 @@ features are tested. Items will be filled in incrementally.
       persistence and reconnect verified through Android Loom.
 - [ ] Loom loader red/green and interrupt/recovery checks listed under P2.
 - [ ] SCL + knob combos, ARP short/long timing, and TRS MIDI on hardware.
+- [ ] Hardware USB audio checks listed under P1 (pass-through + sampling).
 
 ## Accepted decisions / known limitations
 
@@ -162,3 +179,7 @@ features are tested. Items will be filled in incrementally.
 - The first Android USB-MIDI connection/reconnect can take a few seconds while Android
   enumerates the device; after that response is immediate.
 - FM-1 BLE-MIDI remains a separate, larger firmware project.
+- USB audio OUT is fixed at 44.1 kHz stereo PCM16; hosts that prefer 48 kHz must resample.
+- USB sampling overwrites the target user slot after explicit confirmation; it has no trim/audition
+  step yet, and cancelled/failed takes leave that slot empty.
+- USB pass-through takes precedence in control-surface mode; sampling is disabled there.

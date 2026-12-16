@@ -136,10 +136,15 @@ RAMINL void fl_inval(uint32_t off, uint32_t len)
         fl_cache_idle();
     }
 }
-RAMINL int fl_wait_ready(uint32_t max_us, uint32_t *took_us)
+#ifndef FL_PROGRAM_POLL
+#define FL_PROGRAM_POLL() ((void)0)            /* USB OUT feed while a page program waits with XIP off */
+#endif
+RAMINL int fl_wait_ready(uint32_t max_us, uint32_t *took_us, int program)
 {
     uint32_t t0 = T4_CNT, dt;
     for (;;) {
+        if (program)
+            FL_PROGRAM_POLL();
         dt = (T4_CNT - t0) / 24u;
         if (!(fl_rdsr(0x05) & 1u)) { *took_us = dt; return 0; }
         if (dt > max_us) { *took_us = dt; return -4; }
@@ -179,7 +184,7 @@ static RAMFN int fl_erase4k_ram(uint32_t off, uint32_t *took_us)
     else {
         fl_cs(0); fl_tx(0x20); fl_addr(off); fl_cs(1);
         fl_inval(off, 4096u);
-        rc = fl_wait_ready(2000000u, took_us);    /* 2 s: generic NOR max 400 ms, UC25HQ80 may run late */
+        rc = fl_wait_ready(2000000u, took_us, 0);    /* 2 s: generic NOR max 400 ms, UC25HQ80 may run late */
     }
     fl_exit(&s);
     return rc;
@@ -198,7 +203,7 @@ static RAMFN int fl_prog_ram(uint32_t off, const uint8_t *src, uint32_t n, uint3
         for (i = 0; i < n; i++) fl_tx(src[i]);
         fl_cs(1);
         fl_inval(off, n);
-        rc = fl_wait_ready(50000u, took_us);      /* 50 ms: generic NOR max 3 ms, UC25HQ80 may run late */
+        rc = fl_wait_ready(50000u, took_us, 1);      /* 50 ms: generic NOR max 3 ms, UC25HQ80 may run late */
     }
     fl_exit(&s);
     return rc;

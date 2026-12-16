@@ -193,9 +193,12 @@ for v in 1.1.0.1.1 1.1.1.1.1 1.1.2.1.1 1.1.3.1.1 1.1.0.0.1 1.1.2.0.1 0.1.0.1.1 1
     IFS=. read -r t_cdc t_uac t_lay t_on t_48 <<EOF
 $v
 EOF
-    $CC -DT_CDC="$t_cdc" -DT_UAC="$t_uac" -DT_LAYOUT="$t_lay" -DT_ON="$t_on" -DT_48K="$t_48" -o "$OUT/usb_desc_test" \
-        tests/usb_desc_test.c
-    run "USB descriptors: CDC $t_cdc (presented $t_on), UAC $t_uac (48 kHz $t_48), layout $t_lay" "$OUT/usb_desc_test"
+    for t_out in 1 0; do
+        [ "$t_uac" = 1 ] || [ "$t_out" = 0 ] || continue
+        $CC -DT_CDC="$t_cdc" -DT_UAC="$t_uac" -DT_LAYOUT="$t_lay" -DT_ON="$t_on" -DT_48K="$t_48" -DT_OUT="$t_out" \
+            -o "$OUT/usb_desc_test" tests/usb_desc_test.c
+        run "USB descriptors: CDC $t_cdc (presented $t_on), UAC $t_uac (48 kHz $t_48, OUT $t_out), layout $t_lay" "$OUT/usb_desc_test"
+    done
 done
 # FELUCCA_UAC_AS_FIRST=0 (#67): the AC collection of 1.0 .. 1.5 (MIDI first), 1.0's bytes; the parser model of the
 # kernel AppleUSBAudio (macOS <= 15) stops before the audio streaming interface there
@@ -203,10 +206,13 @@ for v in 1.1.0.1.1 1.1.0.0.1 1.1.0.1.0 1.1.0.0.0 0.1.0.1.1; do
     IFS=. read -r t_cdc t_uac t_lay t_on t_48 <<EOF
 $v
 EOF
-    $CC -DT_CDC="$t_cdc" -DT_UAC="$t_uac" -DT_LAYOUT="$t_lay" -DT_ON="$t_on" -DT_48K="$t_48" -DT_ASF=0 \
-        -o "$OUT/usb_desc_test" tests/usb_desc_test.c
-    run "USB descriptors (AC collection MIDI first): CDC $t_cdc (presented $t_on), UAC $t_uac (48 kHz $t_48)" \
-        "$OUT/usb_desc_test"
+    for t_out in 1 0; do
+        [ "$t_uac" = 1 ] || [ "$t_out" = 0 ] || continue
+        $CC -DT_CDC="$t_cdc" -DT_UAC="$t_uac" -DT_LAYOUT="$t_lay" -DT_ON="$t_on" -DT_48K="$t_48" -DT_ASF=0 -DT_OUT="$t_out" \
+            -o "$OUT/usb_desc_test" tests/usb_desc_test.c
+        run "USB descriptors (AC collection MIDI first): CDC $t_cdc (presented $t_on), UAC $t_uac (48 kHz $t_48, OUT $t_out)" \
+            "$OUT/usb_desc_test"
+    done
 done
 
 [ -f build/felucca.fwsc ] || { echo "run ./build.sh first"; exit 1; }
@@ -221,6 +227,9 @@ run "update loader: other app -> this build" "$OUT/ldr_test" "$OUT/old.fwsc" bui
 
 if [ -f build/gen/felucca_tables.h ]; then
     $CC -O2 -w -Ibuild/gen -Ifirmware/src -o "$OUT/hostsim" tests/hostsim.c -lm
+    $CC -O2 -w -Ibuild/gen -Ifirmware/src -o "$OUT/usb_sample_test" tests/usb_sample_test.c -lm
+    run "USB audio OUT sampling: slot erase, 44.1k stereo -> 22.05k mono IMA ADPCM, page writes, CRC/header, errors" \
+        "$OUT/usb_sample_test"
     $CC -O2 -w -Ibuild/gen -Ifirmware/src -o "$OUT/scale_test" tests/scale_test.c -lm
     run "scales: white-key mapping and note lifecycle" "$OUT/scale_test"
     $CC -w -Ibuild/gen -Ifirmware/src -o "$OUT/chord_test" tests/chord_test.c -lm

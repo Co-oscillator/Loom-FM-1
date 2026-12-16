@@ -23,6 +23,9 @@
 #define FELUCCA_UAC 1            /* USB audio input: the master output, 16-bit stereo 44.1 kHz (usb.c) */
 #define FELUCCA_CTL 1            /* control-surface mode: notes/CCs out, no local synth (panel.c) */
 #endif
+#ifndef FELUCCA_UAC_OUT
+#define FELUCCA_UAC_OUT FELUCCA_UAC  /* USB audio output: host -> FM-1 (pass-through in control-surface mode, sampling otherwise) */
+#endif
 #ifndef FELUCCA_UAC_TONE
 #define FELUCCA_UAC_TONE 0       /* bench: the USB input sends test triangles instead of the music */
 #endif
@@ -84,15 +87,25 @@
 #include "icons.c"               /* parameter icons (FELUCCA_ICONS), used by ui_draw.c */
 #include "ui_graph.c"
 #include "ui_draw.c"
+#if FELUCCA_UAC_OUT
+#include "ui_usb.c"              /* USB sampling overlay (MENU > AUDIO > USB SAMPLE) */
+#endif
 #include "ui_menu.c"
 #include "ui_input.c"
 #include "ui_layer.c"              /* the quick layers (FX GLO SCL EDIT REC held; SEQ TOOLS: ui_tools.c) */
 
 /* --------------------------------------------- storage, update, editor --- */
 #if FELUCCA_FLASH
+#if FELUCCA_UAC_OUT
+#include "uac_out_flash.h"
+#define FL_PROGRAM_POLL() uac_out_flash_poll()
+#endif
 #include "fm1_flash.h"
 #include "storage_hw.c"
 #include "storage.c"
+#endif
+#if FELUCCA_UAC_OUT
+#include "usb_sample_ctrl.c"   /* USB sampling recorder (after flash helpers) */
 #endif
 #include "upreset.c"             /* user presets (RAM mirror; flash with FELUCCA_FLASH) */
 #include "project.c"

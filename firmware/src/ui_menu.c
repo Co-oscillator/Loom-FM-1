@@ -312,6 +312,13 @@ static void menu_row(uint32_t k, uint32_t row)
         cv_text_r(MR_VR, vy, &AF_M, b, val, bg);
         return;
     }
+#if FELUCCA_UAC_OUT
+    if (row == MI_USBSMP) {                            /* USB SAMPLE: OCT+ opens the recorder overlay */
+        GFX_HOOK_ALIGN(0, y, 0, y + h, AL_V, "menu row chevron centred up/down");
+        cv_icon_in(MR_VR - 12, y, 0, h, 12, ICON_X_RIGHT, sel ? T_INK : T_MID, bg);
+        return;
+    }
+#endif
     if (row >= MI_VALUES) {                            /* CALIBRATION, ABOUT: OCT+ opens them */
         GFX_HOOK_ALIGN(0, y, 0, y + h, AL_V, "menu row chevron centred up/down");
         cv_icon_in(MR_VR - 12, y, 0, h, 12, ICON_X_RIGHT, sel ? T_INK : T_MID, bg);
@@ -541,6 +548,12 @@ static void menu_input(uint32_t oct)                  /* oct: ui_input.c oct_tap
         if (s)
             menu_put(ui.menu_sel, menu_step(ui.menu_sel, s));
     } else if (up) {
+#if FELUCCA_UAC_OUT
+        if (ui.menu_sel == MI_USBSMP) {                 /* open the USB sampling overlay (non-control-surface) */
+            menu_close();
+            usb_rec_open();
+        } else
+#endif
         if (ui.menu_sel == MI_LCLEAR) {                 /* LEARN CLEAR (1.5): every learned CC; no dialog (the menu has
                                                          * none: every other row's change is undone the same way) */
             ui_message(ml_clear_all() ? "LEARN CLEARED" : "NOTHING LEARNED");

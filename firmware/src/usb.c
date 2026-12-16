@@ -35,11 +35,16 @@
 #ifndef FELUCCA_UAC_AS_FIRST
 #define FELUCCA_UAC_AS_FIRST 1
 #endif
+#ifndef FELUCCA_UAC_OUT
+#define FELUCCA_UAC_OUT FELUCCA_UAC        /* USB audio output (host -> FM-1): pass-through or sampling */
+#endif
 #if !FELUCCA_UAC
 #undef FELUCCA_UAC_48K
 #define FELUCCA_UAC_48K 0
 #undef FELUCCA_UAC_AS_FIRST
 #define FELUCCA_UAC_AS_FIRST 0
+#undef FELUCCA_UAC_OUT
+#define FELUCCA_UAC_OUT 0
 #endif
 enum { S_FADDR = 0, S_POWER = 1, S_INTRTX1 = 2, S_INTRTX2 = 3, S_INTRRX1 = 4, S_INTRRX2 = 5, S_INTRUSB = 6,
        S_INTRTX1E = 7, S_INTRTX2E = 8, S_INTRRX1E = 9, S_INTRRX2E = 10, S_INTRUSBE = 11, S_FRAME1 = 12,
@@ -119,6 +124,140 @@ static struct {
     uint32_t fill_lo, fill_hi;                   /* range of fill_min since the stream started */
     uint32_t rate_sets;                          /* SET_CUR sampling frequency requests */
 } uac;
+#if FELUCCA_UAC_OUT
+/* UAC1 playback OUT (host -> FM-1): stereo 44.1 kHz PCM16 into a 2048-frame ring. The host sends
+ * 44 or 45 frames per 1 ms packet; the ring holds ~46 ms. In control-surface mode the audio ISR
+ * consumes it for pass-through; otherwise the main loop drains it, writing only while recording. */
+#define UAC_OUT_RATE 44100u
+#define UAC_OUT_MAXP 180u                     /* 45 frames/time slot; 44.1 kHz stereo PCM16 */
+#define UAC_OUT_N 2048u                        /* ring frames (a power of two) */
+#define UAC_OUT_PRIME 384u                     /* pass-through target fill, frames (~8.7 ms) */
+#define UAC_OUT_INC 65510u                     /* input frames per I2S output frame, Q16 (44100 / 44117.6) */
+_Static_assert((UAC_OUT_N & (UAC_OUT_N - 1u)) == 0u, "the out ring is a power of two");
+#ifndef UAC_OUT_POOL
+#ifdef __APPLE__
+#define UAC_OUT_POOL
+#else
+#define UAC_OUT_POOL __attribute__((section(".pool")))
+#endif
+#endif
+static uint32_t uac_out_ring[UAC_OUT_N] __attribute__((aligned(4))) UAC_OUT_POOL;
+static uint8_t uac_out_pkt[UAC_OUT_MAXP + 4] __attribute__((aligned(4))) UAC_OUT_POOL;
+static struct {
+    volatile uint8_t alt;         /* playback streaming interface setting: 1 = host sends */
+    volatile uint8_t sink;        /* 0 discard, 1 sampling (main loop), 2 pass-through (audio ISR) */
+    volatile uint32_t w, r;       /* ring frame counters: written / retired */
+    volatile uint32_t frames;     /* frames received (diagnostic) */
+    volatile uint32_t peak_l, peak_r;   /* absolute peak since the main loop took it */
+    volatile uint8_t drop;        /* packet / FIFO / ring-full error while recording or pass-through */
+    uint32_t play_pos;            /* pass-through: Q16 absolute input frame position */
+    uint8_t play_prime;           /* pass-through: ring primed */
+    int16_t last_l, last_r;       /* pass-through: last output frame (underrun hold) */
+    uint32_t underruns, skips;    /* pass-through glitch counters */
+    uint32_t starts;              /* alt 1 entries */
+} uac_out;
+
+static void uac_out_stream(uint32_t alt)               /* SET_INTERFACE, configuration, bus reset */
+{
+    uac_out.alt = (uint8_t)alt;
+    if (uac_out.sink != 1u) {                          /* keep the take's ring across SET_INTERFACE */
+        uac_out.w = uac_out.r = 0;
+        uac_out.frames = 0;
+        uac_out.peak_l = uac_out.peak_r = 0;
+        uac_out.drop = 0;
+        uac_out.play_pos = 0;
+        uac_out.play_prime = 0;
+        uac_out.last_l = uac_out.last_r = 0;
+        uac_out.underruns = uac_out.skips = 0;
+        RING_PUBLISH();
+    }
+    if (alt)
+        uac_out.starts++;
+}
+
+/* always_inline: also runs inside the flash-program wait with XIP off (uac_out_flash.h) */
+static inline __attribute__((always_inline)) void uac_out_take(const uint8_t *data, uint32_t bytes)
+{
+    uint32_t n, i, w, r, pl = uac_out.peak_l, pr = uac_out.peak_r;
+    if (bytes > UAC_OUT_MAXP || (bytes & 3u)) {
+        uac_out.drop = 1;
+        return;
+    }
+    n = bytes >> 2;
+    if (!n)
+        return;
+    if (uac_out.sink) {
+        w = uac_out.w;
+        r = uac_out.r;
+        if (n > UAC_OUT_N - (w - r)) {
+            uac_out.drop = 1;
+            return;
+        }
+        for (i = 0; i < n; i++) {
+            uint32_t l = (uint32_t)data[4u * i] | (uint32_t)data[4u * i + 1u] << 8;
+            uint32_t rr = (uint32_t)data[4u * i + 2u] | (uint32_t)data[4u * i + 3u] << 8;
+            int32_t sl = (int16_t)l, sr = (int16_t)rr;
+            uint32_t al = (uint32_t)(sl < 0 ? -sl : sl), ar = (uint32_t)(sr < 0 ? -sr : sr);
+            if (al > pl) pl = al;
+            if (ar > pr) pr = ar;
+            uac_out_ring[(w + i) & (UAC_OUT_N - 1u)] = l | rr << 16;
+        }
+        RING_PUBLISH();
+        uac_out.w = w + n;
+    } else {
+        for (i = 0; i < n; i++) {
+            int32_t sl = (int16_t)((uint32_t)data[4u * i] | (uint32_t)data[4u * i + 1u] << 8);
+            int32_t sr = (int16_t)((uint32_t)data[4u * i + 2u] | (uint32_t)data[4u * i + 3u] << 8);
+            uint32_t al = (uint32_t)(sl < 0 ? -sl : sl), ar = (uint32_t)(sr < 0 ? -sr : sr);
+            if (al > pl) pl = al;
+            if (ar > pr) pr = ar;
+        }
+    }
+    uac_out.peak_l = pl;
+    uac_out.peak_r = pr;
+    uac_out.frames += n;
+}
+
+/* control-surface mode: sink 2 (audio ISR pass-through) or 0; sampling: sink 1. Called from the
+ * main loop with IRQs off (the producer may be the TIMER5 ISR). */
+static void uac_out_sink(uint32_t sink)
+{
+    uac_out.w = uac_out.r = 0;
+    uac_out.frames = 0;
+    uac_out.peak_l = uac_out.peak_r = 0;
+    uac_out.drop = 0;
+    uac_out.play_pos = 0;
+    uac_out.play_prime = 0;
+    uac_out.last_l = uac_out.last_r = 0;
+    RING_PUBLISH();
+    uac_out.sink = (uint8_t)sink;
+}
+
+/* USB sampling (non-control-surface mode): record the UAC OUT stream into USR1..USR3.
+ * The UI overlay and recorder live in ui_usb.c / usb_sample_ctrl.c (later in this TU). */
+#define USB_REC_SLOTS 3u
+enum { USB_REC_OFF, USB_REC_IDLE, USB_REC_CONFIRM, USB_REC_RECORDING, USB_REC_READY, USB_REC_ERROR };
+enum { USB_REC_E_NONE, USB_REC_E_SHORT, USB_REC_E_USB, USB_REC_E_OVERRUN, USB_REC_E_FLASH, USB_REC_E_ERASE };
+static struct {
+    uint8_t state;                /* USB_REC_*; OFF = overlay closed */
+    uint8_t slot;                 /* 0..USB_REC_SLOTS-1 (USR1..USR3) */
+    uint8_t err;                  /* USB_REC_E_* */
+    uint8_t clip;                 /* input clipped during the current take */
+    uint32_t samples;             /* 22.05 kHz mono samples encoded (ADPCM nibbles) */
+    uint32_t data_len;            /* payload bytes produced (incl. partial) */
+    uint32_t start_ms;            /* fm1_ms of the first captured sample */
+    uint32_t level_l, level_r;    /* input meter, 0..32768 (last ~30 ms peak) */
+} usb_rec;
+static int usb_rec_view(void) { return usb_rec.state != USB_REC_OFF; }
+static void usb_rec_open(void);
+static void usb_rec_close(void);
+static void usb_rec_slot_step(int32_t steps);
+static int usb_rec_begin(void);
+static void usb_rec_stop(void);
+static void usb_rec_save(void);
+static void usb_rec_discard(void);
+static void usb_rec_poll(void);
+#endif
 #if FELUCCA_UAC_48K
 #include "uac_fir.h"
 /* the resampler's input history: the last 32 frames, written twice so a window of UAC_FIR_N never wraps */
@@ -251,15 +390,42 @@ static void midi_out_event(uint32_t pkt)            /* from the audio ISR */
  * end of the walk and the audio streaming interface is parsed. The class spec gives the order no meaning
  * (Linux takes each listed interface on its own); FELUCCA_UAC_AS_FIRST=0: 1.0 .. 1.5's order (MIDI first). */
 #if FELUCCA_UAC_AS_FIRST
-#define AC_COLL(a) (a) + 2, (a) + 1
+#if FELUCCA_UAC_OUT
+#define AC_LIST(a) (a) + 2, (a) + 3, (a) + 1
 #else
-#define AC_COLL(a) (a) + 1, (a) + 2
+#define AC_LIST(a) (a) + 2, (a) + 1
+#endif
+#else
+#if FELUCCA_UAC_OUT
+#define AC_LIST(a) (a) + 1, (a) + 2, (a) + 3
+#else
+#define AC_LIST(a) (a) + 1, (a) + 2
+#endif
+#endif
+#if FELUCCA_UAC_OUT
+/* UAC1 speaker OUT (host -> FM-1): stereo 44.1 kHz 16-bit. EP4 OUT shares EP4 with the capture
+ * stream (0x84 IN); the two directions have separate CSR/address registers. */
+#define D_RX_TERMINALS                                                                                \
+    12, 0x24, 2, 3, 0x01, 0x01, 0, 2, 0x03, 0x00, 0, 0,    /* input terminal 3: USB streaming, 2 ch (L R) */ \
+    9, 0x24, 3, 4, 0x01, 0x03, 0, 3, 0,                    /* output terminal 4: speaker, from 3 */
+#define D_RX_AS(a)                                                                                    \
+    9, 4, (a), 0, 0, 1, 2, 0, 0,                           /* audio streaming, alt 0: no bandwidth */    \
+    9, 4, (a), 1, 1, 1, 2, 0, 0,                           /* alt 1: the stream */                      \
+    7, 0x24, 1, 3, 1, 1, 0,                                /* AS general: terminal 3, delay 1, PCM */   \
+    11, 0x24, 2, 1, 2, 2, 16, 1, 0x44, 0xAC, 0x00,         /* type I: 2 ch, 16 bit, 44100 Hz */         \
+    9, 5, 0x04, 0x09, UAC_OUT_MAXP & 0xFF, UAC_OUT_MAXP >> 8, 1, 0, 0,  /* EP4 OUT isochronous adaptive */ \
+    7, 0x25, 1, 0, 0, 0, 0,                               /* CS endpoint: no rate control (fixed) */
+#else
+#define D_RX_TERMINALS
+#define D_RX_AS(a)
 #endif
 #define D_AC(a)                                                                                      \
     9, 4, (a), 0, 0, 1, 1, 0, 0,                                                                     \
-    10, 0x24, 1, 0x00, 0x01, 31, 0, 2, AC_COLL(a),         /* AC header 1.00: audio + MIDI streaming */ \
+    10 + FELUCCA_UAC_OUT, 0x24, 1, 0x00, 0x01, 31 + 22 * FELUCCA_UAC_OUT, 0,                         \
+    2 + FELUCCA_UAC_OUT, AC_LIST(a),                         /* AC header 1.00: audio + MIDI streaming */ \
     12, 0x24, 2, 1, 0x03, 0x06, 0, 2, 0x03, 0x00, 0, 0,    /* input terminal 1: line, 2 ch (L R) */      \
-    9, 0x24, 3, 2, 0x01, 0x01, 0, 1, 0,                    /* output terminal 2: USB streaming, from 1 */
+    9, 0x24, 3, 2, 0x01, 0x01, 0, 1, 0,                    /* output terminal 2: USB streaming, from 1 */ \
+    D_RX_TERMINALS
 #define D_AS(s)                                                                                      \
     9, 4, (s), 0, 0, 1, 2, 0, 0,                           /* audio streaming, alt 0: no bandwidth */    \
     9, 4, (s), 1, 1, 1, 2, 0, 0,                           /* alt 1: the stream */                      \
@@ -270,6 +436,7 @@ static void midi_out_event(uint32_t pkt)            /* from the audio ISR */
 #else
 #define D_AC(a) 9, 4, (a), 0, 0, 1, 1, 0, 0, 9, 0x24, 1, 0x00, 0x01, 9, 0, 1, (a) + 1,
 #define D_AS(s)
+#define D_RX_AS(a)
 #endif
 #define D_MIDI(m)                                                                                    \
     9, 4, (m), 0, 2, 1, 3, 0, 0,                                                                     \
@@ -282,9 +449,9 @@ static void midi_out_event(uint32_t pkt)            /* from the audio ISR */
     5, 0x25, 1, 1, 1,                                                                                \
     9, 5, 0x81, 2, 64, 0, 0, 0, 0,                                                                   \
     5, 0x25, 1, 1, 3,
-#define D_AUDIO(a) D_AC(a) D_MIDI((a) + 1) D_AS((a) + 2)   /* audio + MIDI from interface a */
-#define AUD_NIF (2 + FELUCCA_UAC)
-#define AUD_LEN (92 + (63 + FMT_LEN) * FELUCCA_UAC)
+#define D_AUDIO(a) D_AC(a) D_MIDI((a) + 1) D_AS((a) + 2) D_RX_AS((a) + 3)   /* audio + MIDI from interface a */
+#define AUD_NIF (2 + FELUCCA_UAC + FELUCCA_UAC_OUT)
+#define AUD_LEN (92 + (63 + FMT_LEN) * FELUCCA_UAC + 74 * FELUCCA_UAC_OUT)
 #define D_CDC(c)                                                                                     \
     D_IAD((c), 2, 2, 2, 1),                                /* IAD: CDC ACM */                           \
     9, 4, (c), 0, 1, 2, 2, 1, 0,                           /* communication */                          \
@@ -298,7 +465,7 @@ static void midi_out_event(uint32_t pkt)            /* from the audio ISR */
     7, 5, 0x83, 2, 64, 0, 0,                               /* EP3 IN bulk */
 #define CDC_LEN 66                                         /* with its IAD */
 #define BCD_LO(cdc)                                                                                  \
-    (0x10 * (FELUCCA_UAC + FELUCCA_UAC_48K) + 0x08 * FELUCCA_UAC_AS_FIRST + ((cdc) ? 0x01 + 2 * FELUCCA_USB_LAYOUT : 0))
+    (0x40 * FELUCCA_UAC_OUT + 0x10 * (FELUCCA_UAC + FELUCCA_UAC_48K) + 0x08 * FELUCCA_UAC_AS_FIRST + ((cdc) ? 0x01 + 2 * FELUCCA_USB_LAYOUT : 0))
 #define D_DEV(bcdusb, cls, sub, proto, cdc)                                                          \
     18, 1, (bcdusb) & 0xFF, (bcdusb) >> 8, (cls), (sub), (proto), 64, 0x09, 0x12, FELUCCA_USB_PID & 0xFF, \
     FELUCCA_USB_PID >> 8, BCD_LO(cdc), 0x03, 1, 2, 0, 1
@@ -347,6 +514,7 @@ static uint8_t usb_cdc_on = FELUCCA_CDC_DEFAULT != 0;      /* the console is pre
 #define AUD_IF 0u
 #endif
 #define UAC_AS_IF (AUD_IF + 2u)
+#define UAC_OUT_IF (AUD_IF + 3u)
 static const uint8_t STR0[4] = {4, 3, 0x09, 0x04};
 static const uint8_t STR1[] = {42, 3, 'H', 0, 0xFC, 0, 'g', 0, 'e', 0, 'l', 0, 't', 0, 'o', 0, 'n', 0, ' ', 0, 'I', 0,
                                'n', 0, 's', 0, 't', 0, 'r', 0, 'u', 0, 'm', 0, 'e', 0, 'n', 0, 't', 0, 's', 0};
@@ -501,6 +669,14 @@ no_cdc:;
 #endif
 #if FELUCCA_UAC
     fm1_usb_ep4_txbuf(ep4tx);
+#if FELUCCA_UAC_OUT
+    fm1_usb_ep4_rxbuf(uac_out_pkt);
+    sie_wr(S_INDEX, 4);
+    sie_wr(S_RXMAXP, UAC_OUT_MAXP);
+    sie_wr(S_RXCSR1, 0x90);
+    sie_wr(S_RXCSR2, 0x40);
+    uac_out_stream(0);
+#endif
     sie_wr(S_INDEX, 4);
     sie_wr(S_TXMAXP, 0xFF);
     uac_ep4_reset();
@@ -631,6 +807,9 @@ static void ep0_service(void)
 #if FELUCCA_UAC
         if (usb.config != 1u)
             uac_stream(0);
+#if FELUCCA_UAC_OUT
+        uac_out_stream(0);
+#endif
         uac_rate_set(UAC_RATE);                         /* a new configuration starts at 44.1 */
 #endif
         goto ack;
@@ -643,6 +822,15 @@ static void ep0_service(void)
         e0_send(zero2, 2, wlength);
         return;
     case 0x010B:                                        /* SET_INTERFACE: alt 0 (alt 1 for the audio stream) */
+#if FELUCCA_UAC_OUT
+        if (s[4] == UAC_OUT_IF && wvalue <= 1u && usb.config) {
+            sie_wr(S_INDEX, 4);
+            sie_wr(S_RXCSR1, 0x90);
+            sie_wr(S_RXCSR2, 0x40);
+            uac_out_stream(wvalue);
+            goto ack;
+        }
+#endif
 #if FELUCCA_UAC
         if (s[4] == UAC_AS_IF && wvalue <= 1u && usb.config) {
             uac_ep4_reset();
@@ -654,6 +842,14 @@ static void ep0_service(void)
             goto ack;
         goto stall;
     case 0x810A:
+#if FELUCCA_UAC_OUT
+        if (s[4] == UAC_OUT_IF) {
+            static uint8_t alt;
+            alt = uac_out.alt;
+            e0_send(&alt, 1, wlength);
+            return;
+        }
+#endif
 #if FELUCCA_UAC
         if (s[4] == UAC_AS_IF) {
             static uint8_t alt;
@@ -667,7 +863,11 @@ static void ep0_service(void)
     case 0x0201: {                                      /* CLEAR_FEATURE(ENDPOINT_HALT): data toggle reset */
         uint32_t ep = s[4] & 0x0Fu, last = USB_CDC_ON ? 3u : 1u;
 #if FELUCCA_UAC
-        if (wvalue == 0 && s[4] == 0x84u)
+        if (wvalue == 0 && (s[4] == 0x84u
+#if FELUCCA_UAC_OUT
+                            || s[4] == 0x04u
+#endif
+                            ))
             goto ack;                                   /* isochronous: no halt, no toggle */
 #endif
         if (wvalue != 0 || ep > last)
@@ -1205,9 +1405,33 @@ static uint32_t uac_packet(uint32_t *d)
  * next one as soon as the last has gone (TxPktRdy clear). Not paced on SOF-pending (see usb_poll).
  * The ring is fed only while the host reads: it often selects alt 1 long before its first IN token,
  * and a recorder may stop reading without going back to alt 0 (a packet waiting > 20 ms). */
+#if FELUCCA_UAC_OUT
+static void uac_out_rx_poll(void)                      /* USB audio OUT: one isochronous packet per 1 ms frame */
+{
+    uint32_t rx, bytes;
+    if (!usb.up || !usb.config || usb.suspended || !uac_out.alt)
+        return;
+    sie_wr(S_INDEX, 4);
+    rx = sie_rd(S_RXCSR1) | (sie_rd(S_RXCSR2) << 8);
+    if (!(rx & 1u))
+        return;
+    bytes = sie_rd(S_RXCOUNT1) | (sie_rd(S_RXCOUNT2) << 8);
+    fm1_usb_rx_sync();
+    if (rx & 0x04u)
+        uac_out.drop = 1;
+    uac_out_take(uac_out_pkt, bytes);
+    rx = (rx & ~0x164u) | 0x10u;                        /* clear RxPktRdy/errors, rearm (SDK usb_g_ep_config) */
+    sie_wr(S_RXCSR1, rx & 0xFFu);
+    sie_wr(S_RXCSR2, rx >> 8);
+}
+#endif
+
 static void uac_service(void)
 {
     uint32_t csr, n;
+#if FELUCCA_UAC_OUT
+    uac_out_rx_poll();
+#endif
     if (!usb.up || !usb.config || !uac.alt)
         return;
     sie_wr(S_INDEX, 4);
@@ -1296,6 +1520,9 @@ static void usb_poll(void)                              /* TIMER5 ISR, 2 kHz */
 #if FELUCCA_UAC
         uac.e0_rx = 0;
         uac_stream(0);
+#if FELUCCA_UAC_OUT
+        uac_out_stream(0);
+#endif
         uac_rate_set(UAC_RATE);
 #endif
         fm1_usb_ep0_buf(ep0buf);

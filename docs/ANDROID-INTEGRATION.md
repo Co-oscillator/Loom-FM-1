@@ -5,9 +5,10 @@ already has most of the transport.
 
 ## What already exists (transport)
 
-- **FM-1 firmware** already enumerates as a composite USB device: **USB MIDI in/out**
-  (`firmware/src/usb.c`, `midi_out_event`) and **USB audio input** (UAC, stereo
-  44.1/48 kHz — `FELUCCA_UAC`), plus TRS MIDI in. It has MIDI note-out (sequencer),
+- **FM-1 firmware** enumerates as a composite USB device: **USB MIDI in/out**
+  (`firmware/src/usb.c`, `midi_out_event`), **USB audio capture** (UAC1 device→host,
+  stereo 44.1/48 kHz — `FELUCCA_UAC`), **USB audio playback** (host→device UAC1
+  stereo 44.1 kHz PCM16 on EP4 OUT — `FELUCCA_UAC_OUT`), plus TRS MIDI in. It has MIDI note-out (sequencer),
   MIDI CC **in** (`midi_control.c`: a fixed CC map + MIDI-learn to any parameter),
   and a full SysEx editor protocol for every parameter (`web/EDITOR_PROTOCOL.md`,
   `firmware/src/editor.c`).
@@ -22,9 +23,22 @@ already has most of the transport.
   (`MidiManager.openBluetoothDevice`); see `Loom Groovebox/docs/BLE-MIDI.md`.
 
 So the FM-1 link is: **phone (USB host) ↔ FM-1 (USB device)** carrying MIDI both ways
-and digital audio one way (phone → FM-1). BLE-MIDI is an optional **control-only**
-transport for other controllers (and, with stock firmware, FM-1 notes). It does not
-carry audio.
+and digital audio both ways (FM-1 master → phone capture; phone → FM-1 playback for
+pass-through or sampling). BLE-MIDI is an optional **control-only** transport for other
+controllers (and, with stock firmware, FM-1 notes). It does not carry audio.
+
+### USB audio behavior by mode
+
+- **Control-surface mode (`CTL SURFACE` ON)**: host audio sent to the FM-1's USB output
+  is **live pass-through only** to the FM-1 DAC (speaker/headphones), scaled by MASTER.
+  It is not recorded to user slots, and no loopback is sent back to the host capture
+  stream. The FM-1 stops being a synth in this mode; phone/Loom audio plays through it.
+- **Normal mode (`CTL SURFACE` OFF)**: host audio sent to the FM-1's USB output is
+  **sampling only — never audible**. Open **MENU → AUDIO → USB SAMPLE** on the FM-1,
+  select USR1–USR3, press REC, play audio from the phone/computer, press REC to stop,
+  then SAVE (or DISCARD). Incoming stereo 44.1 kHz is mixed to mono, decimated to
+  22.05 kHz and stored as IMA ADPCM (≈7.4 s per 80 KiB slot); saved slots are playable
+  and choppable with SAMPLE, GRAIN and SLICE. Cancelled/failed takes leave the slot empty.
 
 ## Feature 1 — phone XY pad → FM-1 parameters
 
@@ -81,7 +95,7 @@ speakers over USB audio. The FM-1 stops being a synth in this mode.
 | Side | New work |
 |---|---|
 | FM-1 | Control-surface mode flag + MENU item; CC-out on knob/button; XY already covered by MIDI-learn; volume passthrough is just the phone scaling its master. BLE needs the JieLi BT stack integrated (separate, larger project). |
-| Android | BLE-MIDI pairing is implemented (platform `openBluetoothDevice`); still to do: route Oboe output to the FM-1's USB audio device id; XY pad + CC send; highlight layer + bank mapping; bind FM-1 CCs/notes to tracks via the existing MIDI stack. |
+| Android | BLE-MIDI pairing is implemented (platform `openBluetoothDevice`); still to do: route Oboe output to the FM-1's USB audio device id (or rely on system USB audio routing); XY pad + CC send; highlight layer + bank mapping; bind FM-1 CCs/notes to tracks via the existing MIDI stack. |
 
 ## Decisions
 

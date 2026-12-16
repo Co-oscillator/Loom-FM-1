@@ -107,9 +107,16 @@ Archived roadmap and future-hardware notes: [`ROADMAP.md`](ROADMAP.md). Current 
   the notes the sequencer and MIDI IN play, and on SEQ > STEP (stopped) the notes of the step under the cursor;
   the drum grid marks the beats (steps 1, 5, 9, 13); MENU > SCALE LEDS shows the track's scale on the keys;
   a soft light sweeps over the keys at power-on, and with MENU > ANIM IDLE drifts over them while the FM-1 waits
-- **USB:** class-compliant MIDI in and out, and a stereo audio input ("Felucca") at 44.1 or 48 kHz
-  (the computer picks) that records the master output on the computer, no driver needed (at a fixed level with MENU > USB LEVEL FIXED;
-  on macOS 13–15, set MENU > USB SERIAL to OFF so the audio input appears)
+- **USB:** class-compliant MIDI in and out, together with a stereo UAC1 audio device:
+  the computer can record the FM-1's master output at 44.1 or 48 kHz, and play audio
+  into the FM-1 at 44.1 kHz. In control-surface mode, USB audio from the host is mixed
+  live into the FM-1's DAC output (MASTER controls its level). Outside control-surface
+  mode, USB audio is sampling-only: **MENU > AUDIO > USB SAMPLE** opens the recorder
+  overlay for USR1–USR3 (stereo 44.1 kHz input mixed to mono, 22.05 kHz IMA ADPCM,
+  ~7.4 s per slot; SAVE commits, DISCARD/cancel leaves the slot empty). The output
+  device is fixed at 44.1 kHz stereo PCM16; on macOS 13–15, set MENU > USB SERIAL to
+  OFF if the audio device does not appear. USB LEVEL and SPEAKER EQ apply to the
+  record-over-USB path; pass-through is scaled by MASTER (not EQ'd).
 - **MIDI:** USB and TRS MIDI in; MENU > MIDI > MIDI IN: CH1-4 (channels 1–4 play tracks 1–4), CH5-8, CH9-12 or
   CH13-16 (another block of four, e.g. for two FM-1s on one cable), or SEL (every channel plays the selected track);
   the keys send on the track's channel; pitch bend, sustain, panic; clock from internal, USB or TRS. MIDI CCs set

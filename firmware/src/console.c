@@ -186,6 +186,15 @@ static void con_uac(void)                              /* USB audio input: strea
     con_kv("uac_fill", (int32_t)uac.fill_min);
     con_kv("uac_fill_lo", uac.fill_lo == 0xFFFFFFFFu ? -1 : (int32_t)uac.fill_lo);
     con_kv("uac_fill_hi", (int32_t)uac.fill_hi);
+#if FELUCCA_UAC_OUT
+    con_kv("uac_out_alt", uac_out.alt);
+    con_kv("uac_out_sink", uac_out.sink);
+    con_kv("uac_out_starts", (int32_t)uac_out.starts);
+    con_kv("uac_out_frames", (int32_t)uac_out.frames);
+    con_kv("uac_out_drop", uac_out.drop);
+    con_kv("uac_out_underruns", (int32_t)uac_out.underruns);
+    con_kv("uac_out_skips", (int32_t)uac_out.skips);
+#endif
 }
 #endif
 
@@ -200,6 +209,12 @@ static void con_status(void)
     con_kv("audio_max_us", (int32_t)felucca_dbg.max_us);
     con_kv("audio_late", (int32_t)felucca_dbg.late);
     con_kv("voices_shed", (int32_t)shed_count);
+#if FELUCCA_UAC_OUT
+    con_kv("usb_sample_state", usb_rec.state);
+    con_kv("usb_sample_slot", usb_rec.slot);
+    con_kv("usb_sample_samples", (int32_t)usb_rec.samples);
+    con_kv("usb_sample_bytes", (int32_t)usb_rec.data_len);
+#endif
     con_kv("voices_given_up", (int32_t)voice_kills);
     con_kv("track", (int32_t)song.sel + 1);
     con_kv("batt_raw", song.batt_raw);

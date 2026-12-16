@@ -55,6 +55,16 @@ static uint32_t panel_btn_of(uint32_t matrix_id)        /* label of a matrix but
  * 26..29; FX 102, HOME 103, SAVE 104, ENV 105, LFO 106, EDIT 107, GLO 108, ARP 109, PLAY 110,
  * REC 111, SEQ 112; keys = notes 53..79 (F3..G5). FELUCCA_CTL: felucca.c / felucca_web.c define it;
  * the host tests that include panel.c do not, so the code compiles out there. */
+#if FELUCCA_UAC_OUT
+static void uac_out_follow_ctl(void)                   /* control-surface mode: host USB audio passes through the DAC */
+{
+    fm1_irq_off();
+    uac_out_sink(ctl_surface ? 2u : 0u);
+    fm1_irq_on();
+}
+#else
+#define uac_out_follow_ctl() ((void)0)
+#endif
 #ifdef FELUCCA_CTL
 static uint16_t ctl_knob[4] = {64, 64, 64, 64};
 static uint8_t ctl_bank;
@@ -73,6 +83,7 @@ static void ctl_surface_set(uint32_t on)
     ctl_surface = on != 0;
     if (ctl_surface)
         ctl_bank = 0;
+    uac_out_follow_ctl();
 }
 static void ctl_surface_enc(uint32_t role, int32_t steps)
 {
@@ -135,7 +146,11 @@ static void ctl_surface_notes(uint32_t pressed)
     ctl_notes = now;
 }
 #else
-static void ctl_surface_set(uint32_t on) { ctl_surface = on != 0; }
+static void ctl_surface_set(uint32_t on)
+{
+    ctl_surface = on != 0;
+    uac_out_follow_ctl();
+}
 #endif
 
 /* steps of a role, + = clockwise */

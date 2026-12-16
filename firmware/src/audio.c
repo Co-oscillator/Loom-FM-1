@@ -24,6 +24,71 @@ static volatile uint32_t audio_halves, audio_max_us;
 static volatile uint32_t t5_nested_ticks;              /* TIMER4 ticks TIMER5 spent nested in this ISR (main.c) */
 static uint32_t audio_cpu_rem;                         /* keep the fractional IIR step: no low-load bias */
 
+#if FELUCCA_UAC_OUT
+/* Control-surface mode: mix the host's USB audio (UAC OUT, 44.1 kHz stereo) into the DAC
+ * output. The host is asynchronous to the I2S clock (44,117.6 Hz): linear interpolation at
+ * 44100/44117.6 consumes the ring at the host rate; an elastic band resyncs on long drift.
+ * The USB capture tap (uac_tap) runs before this, so host audio never loops back to the host. */
+static void usb_audio_out_mix(int32_t *out, uint32_t n)
+{
+    uint32_t i;
+    int32_t mg;
+    if (!ctl_surface || uac_out.sink != 2u)
+        return;
+    mg = (int32_t)song.master_q12;                      /* MASTER, Q12 (same as the DAC path) */
+    for (i = 0; i < n; i++) {
+        uint32_t w = uac_out.w;
+        int32_t l = 0, r = 0;
+        if (!uac_out.play_prime) {
+            if (w - uac_out.r < UAC_OUT_PRIME) {
+                uac_out.last_l = uac_out.last_r = 0;
+                continue;                               /* priming: silence until the cushion is in */
+            }
+            uac_out.play_pos = (w - UAC_OUT_PRIME) << 16;
+            uac_out.r = w - UAC_OUT_PRIME;
+            uac_out.play_prime = 1;
+        }
+        {
+            uint32_t pos = uac_out.play_pos, ip = pos >> 16u, avail = w - ip, frac = pos & 0xFFFFu;
+            if (!avail) {
+                uac_out.underruns++;
+                l = uac_out.last_l;
+                r = uac_out.last_r;                     /* repeat the last frame (clock slip / startup) */
+            } else {
+                uint32_t f = uac_out_ring[ip & (UAC_OUT_N - 1u)];
+                int32_t l0 = (int16_t)f, r0 = (int16_t)(f >> 16);
+                if (frac && avail >= 2u) {
+                    uint32_t f2 = uac_out_ring[(ip + 1u) & (UAC_OUT_N - 1u)];
+                    int32_t l1 = (int16_t)f2, r1 = (int16_t)(f2 >> 16);
+                    l = l0 + (((l1 - l0) * (int32_t)frac) >> 16);
+                    r = r0 + (((r1 - r0) * (int32_t)frac) >> 16);
+                } else {
+                    l = l0;
+                    r = r0;
+                }
+                uac_out.last_l = (int16_t)l;
+                uac_out.last_r = (int16_t)r;
+                pos += UAC_OUT_INC;
+                ip = pos >> 16u;
+                if (w >= ip && w - ip > UAC_OUT_PRIME + 1024u) {   /* too much backlog: resync (~32 ms) */
+                    uac_out.skips++;
+                    pos = (w - UAC_OUT_PRIME) << 16;
+                    ip = w - UAC_OUT_PRIME;
+                }
+                uac_out.play_pos = pos;
+                uac_out.r = ip;
+            }
+        }
+        {
+            int32_t sl = (l * mg) >> 12, sr = (r * mg) >> 12;
+            int32_t ol = out[2u * i] + sl, or_ = out[2u * i + 1u] + sr;
+            out[2u * i] = ol > 32767 ? 32767 : ol < -32768 ? -32768 : ol;
+            out[2u * i + 1u] = or_ > 32767 ? 32767 : or_ < -32768 ? -32768 : or_;
+        }
+    }
+}
+#endif
+
 static void audio_block(int32_t *out, uint32_t n)       /* mix (fx.c), then Q15 -> 24 bit */
 {
     uint32_t i;
@@ -33,6 +98,9 @@ static void audio_block(int32_t *out, uint32_t n)       /* mix (fx.c), then Q15 
 #endif
     if (fx_usb_fixed)                                   /* USB LEVEL FIXED: USB took the full level, the DAC */
         usb_fixed_dac(out, n);                          /* (speaker, headphones) gets MASTER's (fx.c) */
+#if FELUCCA_UAC_OUT
+    usb_audio_out_mix(out, n);                          /* control-surface mode: host USB audio -> DAC */
+#endif
     if (!scope_mix)                                     /* the HOME scope (SCOPE OUT): the music, before the click */
         for (i = 1; i < n; i += 2u)                     /* (MIX: fx.c mix_block took it) */
             scope_buf[scope_w++ & (SCOPE_N - 1u)] = (int16_t)out[2u * i];
