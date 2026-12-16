@@ -83,6 +83,19 @@ loader. These Loom-loader checks remain unexercised:
 - [ ] Revisit the archived FUN11/SONG work in [`../ROADMAP.md`](../ROADMAP.md) once the
       integration work is complete.
 
+## Visual changes backlog
+
+Most FM-1 screens are inherited from upstream Felucca. Log visual issues and
+polish items here as the latest Loom firmware and the Android control-surface
+features are tested. Items will be filled in incrementally.
+
+| Area | Screen / element | Issue or desired change | Priority | Status |
+|---|---|---|---|---|
+| FM-1 firmware | Felucca-inherited screens — general review | Pending testing walkthrough | — | Open |
+| FM-1 firmware | New-panel colour/gamma check | Colours and greys verified acceptable; slight washed-out effect too subtle to matter | Low | Verified |
+| Android Loom | FM-1 control-surface UI — general review | Pending visual review while testing | — | Open |
+| Android Loom | Play drawer, Param/FX bank bar, K-badges, XY modal | Verified layouts; log any remaining polish here | — | Open |
+
 ## Test matrix
 
 ### Mac desktop + emulator
