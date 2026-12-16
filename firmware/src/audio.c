@@ -25,66 +25,103 @@ static volatile uint32_t t5_nested_ticks;              /* TIMER4 ticks TIMER5 sp
 static uint32_t audio_cpu_rem;                         /* keep the fractional IIR step: no low-load bias */
 
 #if FELUCCA_UAC_OUT
+#include "uac_out_fir.h"
 /* Control-surface mode: mix the host's USB audio (UAC OUT, 44.1 kHz stereo) into the DAC
- * output. The host is asynchronous to the I2S clock (44,117.6 Hz): linear interpolation at
- * 44100/44117.6 consumes the ring at the host rate; an elastic band resyncs on long drift.
- * The USB capture tap (uac_tap) runs before this, so host audio never loops back to the host. */
+ * output. The host is asynchronous to the I2S clock (44,117.6 Hz): a 16-tap 256-phase
+ * polyphase FIR resamples 44.1 -> 44.1176 kHz (uac_out_fir.h), the ring is consumed at
+ * 44100 / 44117.6 input frames per output frame and a slow fill controller trims the rate a
+ * little so the ring stays around UAC_OUT_PRIME (no clock-slip clicks). The host audio is
+ * scaled by MASTER and goes through the USB pass-through copy of the master chain (the same
+ * DC block, LOWCUT/BASS+, limiter and soft clip as the synth's master_out). The USB capture
+ * tap (uac_tap) runs before this, so host audio never loops back to the host. */
+#define UAC_OUT_ADJ_MAX 128                         /* +-0.2 % rate trim, Q16 (clock drift / fill control) */
+
+static inline void uac_out_fir(int32_t *ol, int32_t *or_, uint32_t ip, uint32_t frac)
+{
+    uint32_t p = (frac * UAC_OUT_FIR_P) >> 16u, i;
+    int32_t ci = p < UAC_OUT_FIR_P / 2u ? 1 : -1;
+    const int16_t *c = ci > 0 ? UAC_OUT_FIR[p] : &UAC_OUT_FIR[UAC_OUT_FIR_P - 1u - p][UAC_OUT_FIR_N - 1u];
+    uint32_t xi = (ip - (UAC_OUT_FIR_N / 2u) + 1u) & (UAC_OUT_N - 1u);
+    int64_t al = 0, ar = 0;
+    int32_t yl, yr;
+    for (i = 0; i < UAC_OUT_FIR_N; i++) {
+        uint32_t f = uac_out_ring[(xi + i) & (UAC_OUT_N - 1u)];
+        int32_t v = *c;
+        al += (int64_t)v * (int32_t)(int16_t)f;
+        ar += (int64_t)v * (int32_t)(int16_t)(f >> 16);
+        c += ci;
+    }
+    yl = (int32_t)((al + (1 << (UAC_OUT_FIR_Q - 1))) >> UAC_OUT_FIR_Q);
+    yr = (int32_t)((ar + (1 << (UAC_OUT_FIR_Q - 1))) >> UAC_OUT_FIR_Q);
+    *ol = yl > 32767 ? 32767 : yl < -32768 ? -32768 : yl;
+    *or_ = yr > 32767 ? 32767 : yr < -32768 ? -32768 : yr;
+}
+
 static void usb_audio_out_mix(int32_t *out, uint32_t n)
 {
-    uint32_t i;
-    int32_t mg;
+    uint32_t i, w, ip, frac;
+    int32_t mg, inc;
     if (!ctl_surface || uac_out.sink != 2u)
         return;
     mg = (int32_t)song.master_q12;                      /* MASTER, Q12 (same as the DAC path) */
+    if (!uac_out.play_prime) {
+        w = uac_out.w;
+        if (w - uac_out.r < UAC_OUT_PRIME) {
+            uac_out.last_l = uac_out.last_r = 0;
+            return;                                     /* priming: silence until the cushion is in */
+        }
+        uac_out.r = w - UAC_OUT_PRIME;
+        uac_out.play_ip = uac_out.r;
+        uac_out.play_frac = 0;
+        uac_out.play_adj = 0;
+        uac_out.play_prime = 1;
+        uac_out.last_l = uac_out.last_r = 0;
+        master_out_usb_reset();
+    }
+    w = uac_out.w;
+    {
+        int32_t fill = (int32_t)(w - uac_out.r) - (int32_t)UAC_OUT_PRIME;
+        int32_t adj = uac_out.play_adj + (fill >> 6);   /* slow fill controller: trim the rate */
+        if (adj > UAC_OUT_ADJ_MAX) adj = UAC_OUT_ADJ_MAX;
+        if (adj < -UAC_OUT_ADJ_MAX) adj = -UAC_OUT_ADJ_MAX;
+        uac_out.play_adj = adj;
+    }
+    ip = uac_out.play_ip;
+    frac = uac_out.play_frac;
+    inc = (int32_t)UAC_OUT_INC + uac_out.play_adj;
     for (i = 0; i < n; i++) {
-        uint32_t w = uac_out.w;
-        int32_t l = 0, r = 0;
-        if (!uac_out.play_prime) {
-            if (w - uac_out.r < UAC_OUT_PRIME) {
-                uac_out.last_l = uac_out.last_r = 0;
-                continue;                               /* priming: silence until the cushion is in */
-            }
-            uac_out.play_pos = (w - UAC_OUT_PRIME) << 16;
-            uac_out.r = w - UAC_OUT_PRIME;
-            uac_out.play_prime = 1;
+        int32_t l, r, sl, sr, ol, or_;
+        w = uac_out.w;
+        if (w - ip <= UAC_OUT_FIR_N / 2u) {
+            uac_out.underruns++;
+            l = uac_out.last_l;
+            r = uac_out.last_r;                         /* repeat the last frame (clock slip / startup) */
+        } else {
+            uint32_t s;
+            uac_out_fir(&l, &r, ip, frac);
+            uac_out.last_l = (int16_t)l;
+            uac_out.last_r = (int16_t)r;
+            s = frac + (uint32_t)inc;
+            ip += s >> 16u;
+            frac = s & 0xFFFFu;
         }
-        {
-            uint32_t pos = uac_out.play_pos, ip = pos >> 16u, avail = w - ip, frac = pos & 0xFFFFu;
-            if (!avail) {
-                uac_out.underruns++;
-                l = uac_out.last_l;
-                r = uac_out.last_r;                     /* repeat the last frame (clock slip / startup) */
-            } else {
-                uint32_t f = uac_out_ring[ip & (UAC_OUT_N - 1u)];
-                int32_t l0 = (int16_t)f, r0 = (int16_t)(f >> 16);
-                if (frac && avail >= 2u) {
-                    uint32_t f2 = uac_out_ring[(ip + 1u) & (UAC_OUT_N - 1u)];
-                    int32_t l1 = (int16_t)f2, r1 = (int16_t)(f2 >> 16);
-                    l = l0 + (((l1 - l0) * (int32_t)frac) >> 16);
-                    r = r0 + (((r1 - r0) * (int32_t)frac) >> 16);
-                } else {
-                    l = l0;
-                    r = r0;
-                }
-                uac_out.last_l = (int16_t)l;
-                uac_out.last_r = (int16_t)r;
-                pos += UAC_OUT_INC;
-                ip = pos >> 16u;
-                if (w >= ip && w - ip > UAC_OUT_PRIME + 1024u) {   /* too much backlog: resync (~32 ms) */
-                    uac_out.skips++;
-                    pos = (w - UAC_OUT_PRIME) << 16;
-                    ip = w - UAC_OUT_PRIME;
-                }
-                uac_out.play_pos = pos;
-                uac_out.r = ip;
-            }
-        }
-        {
-            int32_t sl = (l * mg) >> 12, sr = (r * mg) >> 12;
-            int32_t ol = out[2u * i] + sl, or_ = out[2u * i + 1u] + sr;
-            out[2u * i] = ol > 32767 ? 32767 : ol < -32768 ? -32768 : ol;
-            out[2u * i + 1u] = or_ > 32767 ? 32767 : or_ < -32768 ? -32768 : or_;
-        }
+        sl = (l * mg) >> 12;
+        sr = (r * mg) >> 12;
+        master_out_usb(&sl, &sr);
+        ol = out[2u * i] + sl;
+        or_ = out[2u * i + 1u] + sr;
+        out[2u * i] = ol > 32767 ? 32767 : ol < -32768 ? -32768 : ol;
+        out[2u * i + 1u] = or_ > 32767 ? 32767 : or_ < -32768 ? -32768 : or_;
+    }
+    uac_out.play_ip = ip;
+    uac_out.play_frac = (uint16_t)frac;
+    uac_out.r = ip;
+    w = uac_out.w;
+    if (w - ip > UAC_OUT_PRIME + 1024u) {               /* sudden backlog: resync (~32 ms) */
+        uac_out.skips++;
+        uac_out.play_ip = w - UAC_OUT_PRIME;
+        uac_out.play_frac = 0;
+        uac_out.r = w - UAC_OUT_PRIME;
     }
 }
 #endif

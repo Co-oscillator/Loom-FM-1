@@ -66,7 +66,7 @@ speakers over USB audio. The FM-1 stops being a synth in this mode.
 
 | FM-1 control | Loom Android action |
 |---|---|
-| SELECT | Scroll the active knob-bank (CC 30) |
+| SELECT | Previous / next track (CC 30 relative step) |
 | MASTER (volume) | Phone master volume (scales the passthrough audio) |
 | KNOB 1..4 | Assignable parameters, bank 0 |
 | KNOB 1..4 + **SCL** (shift) | Assignable parameters, bank 1 (8 total) |
@@ -82,12 +82,14 @@ speakers over USB audio. The FM-1 stops being a synth in this mode.
 
 ### Knob banks + highlight
 
-- The FM-1 sends a fixed, agreed CC map: knobs 1..4 + shifted 5..8, plus a **bank CC**
-  from the bank-scroll knob.
+- The FM-1 sends a fixed, agreed CC map: knobs 1..4 + shifted 5..8 on CC 22–29; the
+  SELECT encoder sends a **relative track step** on CC 30 (64 = no step, 64 + steps
+  otherwise) and the phone selects the previous / next track (wrapping). The bank is
+  chosen with the on-screen FM-1 bank bar (‹ ›) in the Param / FX views.
 - The phone owns the (bank, knob) → (screen section, parameter) mapping because it knows
-  its layout; the FM-1 only sends "bank = N, knob k = value".
+  its layout; the FM-1 only sends the knob's value.
 - The phone draws a **highlight layer** over the on-screen knobs currently bound to the
-  FM-1, and re-maps them as the bank CC changes (Osc 1 → Osc 2 → … on the Param screen;
+  FM-1, and re-maps them when the bank changes (Osc 1 → Osc 2 → … on the Param screen;
   compressor → bitcrush → … on the FX screen).
 
 ## What's new vs. what exists
@@ -123,10 +125,10 @@ messages.
 | 21 | phone → FM-1 | XY pad **Y** (0–127, 64 = centre) |
 | 22–25 | FM-1 → phone | KNOB 1–4 (bank 0) |
 | 26–29 | FM-1 → phone | KNOB 1–4 (bank 1, SCL held) |
-| 30 | FM-1 → phone | bank scroll (absolute 0–127, wraps) |
+| 30 | FM-1 → phone | SELECT track step (relative: 64 = no step, value − 64 = steps, wraps in Loom) |
 | 31 | — | spare |
 
-### Buttons / transport — CC 102–114 (standard "undefined" range)
+### Buttons / transport — CC 102–112 (standard "undefined" range)
 
 Momentary: value 127 = press, 0 = release.
 
@@ -143,8 +145,6 @@ Momentary: value 127 = press, 0 = release.
 | 110 | PLAY/STOP |
 | 111 | REC |
 | 112 | SEQ |
-| 113 | OCT− (previous track) |
-| 114 | OCT+ (next track) |
 
 ### Keys
 
@@ -179,13 +179,15 @@ The workbench has a **MIDI LINK** panel under the device:
 - **XY MOD pad** — drag to send CCs to the emulated FM-1 (via `web_midi`) and to the MIDI out.
   Defaults: X = CC 74 (cutoff), Y = CC 71 (resonance); set them to 20/21 for the reserved
   contract.
-- **Control surface (FM-1 → app)** — when on, the emulator's buttons emit CC 102–114, K1–K4
+- **Control surface (FM-1 → app)** — when on, the emulator's buttons emit CC 102–112, SELECT
+  emits CC 30 track steps, K1–K4
   emit CC 22–25 (SCL held: 26–29), and the keys emit notes F3 (53)..G5 (79), all to the MIDI out.
 
 The **firmware side is implemented** behind `FELUCCA_CTL` (`firmware/src/panel.c`,
 `ui_input.c`, `voice.c`): with `ctl_surface` set, the button, encoder and note edges emit the
 CCs/notes above through `midi_out_event`, `trk_note_on` stops the local synth, and SELECT emits
-bank CC 30. The hardware trigger is the persistent **MENU → MIDI → CTL SURFACE** row (applied
+relative track steps on CC 30 (OCT− / OCT+ stay octave buttons and emit no CC). The hardware
+trigger is the persistent **MENU → MIDI → CTL SURFACE** row (applied
 when the menu closes), plus the SysEx handshake above. The emulator's toggle sends
 `{type:"ctl_surface"}` to the worklet, which calls `web_ctl_surface()` — so the emulator
 exercises the real firmware path. The CC map above is the contract both sides share.

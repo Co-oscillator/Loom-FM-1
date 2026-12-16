@@ -228,8 +228,11 @@ run "update loader: other app -> this build" "$OUT/ldr_test" "$OUT/old.fwsc" bui
 if [ -f build/gen/felucca_tables.h ]; then
     $CC -O2 -w -Ibuild/gen -Ifirmware/src -o "$OUT/hostsim" tests/hostsim.c -lm
     $CC -O2 -w -Ibuild/gen -Ifirmware/src -o "$OUT/usb_sample_test" tests/usb_sample_test.c -lm
-    run "USB audio OUT sampling: slot erase, 44.1k stereo -> 22.05k mono IMA ADPCM, page writes, CRC/header, errors; control-surface button CC map (OCT- 113 / OCT+ 114)" \
+    run "USB audio OUT sampling: slot erase, 44.1k stereo -> 22.05k mono IMA ADPCM, page writes, CRC/header, errors; control-surface button CC map / SELECT track step" \
         "$OUT/usb_sample_test"
+    $CC -O2 -w -Ibuild/gen -Ifirmware/src -o "$OUT/usb_out_test" tests/usb_out_test.c -lm
+    run "USB audio OUT pass-through: 44.1->44.1176k FIR quality, stereo, master chain, fill control" \
+        "$OUT/usb_out_test"
     $CC -O2 -w -Ibuild/gen -Ifirmware/src -o "$OUT/scale_test" tests/scale_test.c -lm
     run "scales: white-key mapping and note lifecycle" "$OUT/scale_test"
     $CC -w -Ibuild/gen -Ifirmware/src -o "$OUT/chord_test" tests/chord_test.c -lm

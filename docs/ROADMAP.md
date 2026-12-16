@@ -36,7 +36,7 @@ Related documents:
       verify the playback output stream, control-surface pass-through, and USB sampling.
 - [x] Physical FM-1 control surface (USB-C → Android Loom): MENU `CTL SURFACE` enters
       mode; notes and CCs arrive; K1–K4 control the active box; reassignments persist per
-      bank; SELECT emits bank CC 30; every button/transport shortcut matches; booting in
+      bank; SELECT steps tracks via CC 30; every button/transport shortcut matches; booting in
       control-surface mode and reconnecting work automatically; no loopback/stuck notes.
 - [x] Param/FX coverage across the pre-assigned engine and pedal banks, except the
       accepted 5-band EQ slider limitation below.
@@ -49,11 +49,11 @@ Related documents:
 - [x] Add a persistent hardware **MENU setting** to enter/leave control-surface mode
       (`MENU → MIDI → CTL SURFACE`; applied when the menu closes and at boot).
 - [x] Add the **SysEx mode handshake** handler (`F0 7D 54 01 <mode> F7`) in firmware.
-- [x] Emit **bank CC 30** from the SELECT encoder when control-surface mode is on.
-- [x] Map **OCT− / OCT+** in control-surface mode to CC 113 / 114 for previous / next track in Loom.
+- [x] Emit **track-select CC 30** from the SELECT encoder when control-surface mode is on
+      (relative around 64; Loom wraps previous / next track; OCT− / OCT+ stay octave buttons).
 - [ ] Send the SysEx handshake from Loom Android/desktop when connecting to an FM-1.
 - [x] Verify on hardware: K1–K4 normal mappings, per-bank reassignment persistence,
-      button mappings including SEQ, transport, CC 30 from SELECT, boot persistence,
+      button mappings including SEQ, transport, SELECT track steps, boot persistence,
       and automatic reconnect.
 - [ ] Verify on hardware: SCL-shifted K1S–K4S mappings, ARP short press vs hold, and
       control-surface notes/CCs over TRS MIDI.
@@ -71,8 +71,11 @@ Related documents:
       host→device playback stream. Firmware host tests cover the new descriptors (`usb_desc_test`,
       `uac_test`) and the sampling recorder (`usb_sample_test`).
 - [x] **Control-surface mode = live pass-through only**: the audio ISR consumes the UAC OUT ring
-      with 44.1 kHz ↔ 44.1176 kHz interpolation, applies MASTER, and mixes into the DAC path after
-      the USB capture tap (no loopback to the host). Sampling is refused/aborted while CTL SURFACE is ON.
+      through a 16-tap / 256-phase polyphase FIR (44.1 kHz → 44.1176 kHz), scales by MASTER, applies
+      the same master chain (DC block, LOWCUT/BASS+, limiter, soft clip) via a separate state, and
+      mixes into the DAC path after the USB capture tap (no loopback to the host). The ring consumer
+      keeps absolute frame positions (no 16-bit position wrap) and a slow fill controller trims the
+      rate against clock drift. Sampling is refused/aborted while CTL SURFACE is ON.
 - [x] **Non-control-surface mode = USB sampling only**: `MENU → AUDIO → USB SAMPLE` opens an overlay
       (slot select, overwrite confirm, REC/stop, meter, SAVE/discard). Incoming stereo 44.1 kHz is
       mixed to mono, decimated 2:1 to 22.05 kHz and IMA-ADPCM encoded into USR1–USR3 (one zone,
@@ -145,7 +148,7 @@ features are tested. Items will be filled in incrementally.
 - [x] `./gradlew :composeApp:testDebugUnitTest :composeApp:compileKotlinDesktop`
 - [x] Emulator → IAC → Loom: banks, button matrix, SEQ, ARP short/long, learn.
 - [ ] Loom XY pad → emulator with control surface off + emulator In = IAC.
-- [ ] Generic MIDI learn with a non-reserved CC; confirm reserved CCs 22–30 / 102–114
+- [ ] Generic MIDI learn with a non-reserved CC; confirm reserved CCs 22–30 / 102–112
       are consumed only while FM-1 UI is visible.
 - [ ] Recheck CPU/memory after an extended playback session.
 
@@ -180,7 +183,7 @@ features are tested. Items will be filled in incrementally.
 ## Accepted decisions / known limitations
 
 - Two MIDI-learn paths remain: standard Loom MIDI Learn and **FM-1 MIDI LEARN**.
-  FM-1 CCs 22–30/102–114 are reserved for the control-surface layer.
+  FM-1 CCs 22–30/102–112 are reserved for the control-surface layer.
 - The 5-band EQ exposes only its addressable knob (MIX); its vertical sliders are not
   currently mapped. Accepted as a minor limitation.
 - SAVE opens the project save dialog (via Settings); it does not bypass Settings.

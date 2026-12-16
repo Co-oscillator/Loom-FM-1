@@ -194,6 +194,8 @@ static void con_uac(void)                              /* USB audio input: strea
     con_kv("uac_out_drop", uac_out.drop);
     con_kv("uac_out_underruns", (int32_t)uac_out.underruns);
     con_kv("uac_out_skips", (int32_t)uac_out.skips);
+    con_kv("uac_out_fill", (int32_t)(uac_out.w - uac_out.r));
+    con_kv("uac_out_adj", uac_out.play_adj);
 #endif
 }
 #endif

@@ -52,9 +52,10 @@ static uint32_t panel_btn_of(uint32_t matrix_id)        /* label of a matrix but
 /* Control-surface mode (docs/ANDROID-INTEGRATION.md): the FM-1 sends notes/CCs to a host and
  * stops playing locally. Off by default; the emulator sets it with web_ctl_surface(), the
  * hardware host will set it with the mode handshake. CC map: KNOB 1..4 = 22..25, SCL held =
- * 26..29; FX 102, HOME 103, SAVE 104, ENV 105, LFO 106, EDIT 107, GLO 108, ARP 109, PLAY 110,
- * REC 111, SEQ 112, OCT- 113 (previous track), OCT+ 114 (next track); keys = notes 53..79 (F3..G5). FELUCCA_CTL: felucca.c / felucca_web.c define it;
- * the host tests that include panel.c do not, so the code compiles out there. */
+ * 26..29; SELECT = 30 (track select, relative: 64 + steps); FX 102, HOME 103, SAVE 104, ENV 105,
+ * LFO 106, EDIT 107, GLO 108, ARP 109, PLAY 110, REC 111, SEQ 112; keys = notes 53..79 (F3..G5).
+ * FELUCCA_CTL: felucca.c / felucca_web.c define it; the host tests that include panel.c do not,
+ * so the code compiles out there. */
 #if FELUCCA_UAC_OUT
 static void uac_out_follow_ctl(void)                   /* control-surface mode: host USB audio passes through the DAC */
 {
@@ -67,7 +68,6 @@ static void uac_out_follow_ctl(void)                   /* control-surface mode: 
 #endif
 #ifdef FELUCCA_CTL
 static uint16_t ctl_knob[4] = {64, 64, 64, 64};
-static uint8_t ctl_bank;
 static uint32_t ctl_notes;
 static void ctl_cc(uint32_t cc, uint32_t v)
 {
@@ -81,8 +81,6 @@ static void ctl_note(uint32_t note, uint32_t on)
 static void ctl_surface_set(uint32_t on)
 {
     ctl_surface = on != 0;
-    if (ctl_surface)
-        ctl_bank = 0;
     uac_out_follow_ctl();
 }
 static void ctl_surface_enc(uint32_t role, int32_t steps)
@@ -91,12 +89,11 @@ static void ctl_surface_enc(uint32_t role, int32_t steps)
     uint32_t k;
     if (!ctl_surface || !steps)
         return;
-    if (role == EN_SELECT) {                           /* Loom bank scroll */
-        v = (int32_t)ctl_bank + steps * 4;
+    if (role == EN_SELECT) {                           /* Loom track select: relative, 64 = no step */
+        v = 64 + steps;
         if (v < 0) v = 0;
         if (v > 127) v = 127;
-        ctl_bank = (uint8_t)v;
-        ctl_cc(30u, (uint32_t)ctl_bank);
+        ctl_cc(30u, (uint32_t)v);
         return;
     }
     if (role < EN_K1 || role > EN_K4)
@@ -113,7 +110,7 @@ static void ctl_surface_buttons(uint32_t pressed)
 {
     /* pressed/released are matrix IDs; CC is indexed by the printed label, so
      * translate the matrix bit back to its label before looking up the CC. */
-    static const uint8_t CC[NB] = {102, 0, 105, 106, 107, 108, 103, 104, 109, 112, 110, 111, 113, 114};
+    static const uint8_t CC[NB] = {102, 0, 105, 106, 107, 108, 103, 104, 109, 112, 110, 111, 0, 0};
     uint32_t b, now = fm1_in.buttons, released = ctl_btn_prev & ~now;
     if (!ctl_surface) {
         ctl_btn_prev = now;

@@ -1731,7 +1731,7 @@ function bindMidiOuts() {
     if (hint) {
       hint.hidden = !ctlSurface;
       hint.innerHTML = ctlSurface
-        ? "Control surface: the firmware sends buttons → CC 102–112 (OCT- / OCT+ → CC 113 / 114: previous / next track), K1–K4 → CC 22–25 (SCL held: 26–29), keys → notes. Pick a MIDI out above."
+        ? "Control surface: the firmware sends buttons → CC 102–112, SELECT → CC 30 track steps (64 + shift), K1–K4 → CC 22–25 (SCL held: 26–29), keys → notes. Pick a MIDI out above."
         : "";
     }
   };

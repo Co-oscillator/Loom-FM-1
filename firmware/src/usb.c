@@ -131,7 +131,7 @@ static struct {
 #define UAC_OUT_RATE 44100u
 #define UAC_OUT_MAXP 180u                     /* 45 frames/time slot; 44.1 kHz stereo PCM16 */
 #define UAC_OUT_N 2048u                        /* ring frames (a power of two) */
-#define UAC_OUT_PRIME 384u                     /* pass-through target fill, frames (~8.7 ms) */
+#define UAC_OUT_PRIME 512u                     /* pass-through target fill, frames (~11.6 ms) */
 #define UAC_OUT_INC 65510u                     /* input frames per I2S output frame, Q16 (44100 / 44117.6) */
 _Static_assert((UAC_OUT_N & (UAC_OUT_N - 1u)) == 0u, "the out ring is a power of two");
 #ifndef UAC_OUT_POOL
@@ -150,7 +150,9 @@ static struct {
     volatile uint32_t frames;     /* frames received (diagnostic) */
     volatile uint32_t peak_l, peak_r;   /* absolute peak since the main loop took it */
     volatile uint8_t drop;        /* packet / FIFO / ring-full error while recording or pass-through */
-    uint32_t play_pos;            /* pass-through: Q16 absolute input frame position */
+    uint32_t play_ip;             /* pass-through: input frame position (integer part) */
+    uint16_t play_frac;           /* pass-through: input frame position (fractional, Q16) */
+    int32_t play_adj;             /* pass-through: adaptive rate trim, Q16 added to UAC_OUT_INC */
     uint8_t play_prime;           /* pass-through: ring primed */
     int16_t last_l, last_r;       /* pass-through: last output frame (underrun hold) */
     uint32_t underruns, skips;    /* pass-through glitch counters */
@@ -165,7 +167,9 @@ static void uac_out_stream(uint32_t alt)               /* SET_INTERFACE, configu
         uac_out.frames = 0;
         uac_out.peak_l = uac_out.peak_r = 0;
         uac_out.drop = 0;
-        uac_out.play_pos = 0;
+        uac_out.play_ip = 0;
+        uac_out.play_frac = 0;
+        uac_out.play_adj = 0;
         uac_out.play_prime = 0;
         uac_out.last_l = uac_out.last_r = 0;
         uac_out.underruns = uac_out.skips = 0;
@@ -226,7 +230,9 @@ static void uac_out_sink(uint32_t sink)
     uac_out.frames = 0;
     uac_out.peak_l = uac_out.peak_r = 0;
     uac_out.drop = 0;
-    uac_out.play_pos = 0;
+    uac_out.play_ip = 0;
+    uac_out.play_frac = 0;
+    uac_out.play_adj = 0;
     uac_out.play_prime = 0;
     uac_out.last_l = uac_out.last_r = 0;
     RING_PUBLISH();

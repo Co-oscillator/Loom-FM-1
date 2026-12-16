@@ -219,7 +219,17 @@ static void track_duck_spread(track_t *t, int32_t *b, int32_t *d, uint32_t n)
  * ~150 ms release, threshold where tanh is still nearly linear, so chords
  * get quieter instead of crushed. */
 #define LIM_T 18000
-static int32_t lim_env = LIM_T;
+/* one master chain's state: dc blocker, the optional LOWCUT / BASS+, peak limiter and soft clipper.
+ * master_tone serves the synth (and the USB input tap); usb_out_tone processes the host USB audio
+ * pass-through (audio.c usb_audio_out_mix) so it gets the same speaker tone and headroom. */
+typedef struct {
+    int32_t lim_env;
+    int32_t dc_l, dc_r, dce_l, dce_r;
+    int32_t lc_l1, lc_l2, lc_r1, lc_r2, lce[4];
+    int32_t sb_lp1, sb_lp2, sb_lp3, sb_lp4, sb_env, sb_h1, sb_h2, sb_hl;
+} master_tone_t;
+static master_tone_t master_tone = {LIM_T};
+static master_tone_t usb_out_tone = {LIM_T};
 /* MENU > USB LEVEL FIXED (for #42: record over USB with the speaker turned down): the mix goes to master_out at the
  * full MASTER level, USB audio takes that (audio.c uac_tap), and only then does MASTER scale what the DAC gets
  * (usb_fixed_dac). MASTER (0, the default): MASTER before master_out, as always (USB follows the knob) */
@@ -236,7 +246,6 @@ static __attribute__((noinline)) void usb_fixed_dac(int32_t *out, uint32_t n)   
 }
 static volatile uint8_t fx_lowcut;     /* settings: 1 LOWCUT 12 dB/oct ~110 Hz, 2 BASS+ (the small speaker):
                                         * 12 dB/oct ~220 Hz plus the harmonics of the bass (spk_bass) */
-static int32_t lc_l1, lc_l2, lc_r1, lc_r2, dc_l, dc_r, dce_l, dce_r;
 
 /* DC blocker (~2 Hz), always on: a leaky integrator of the input (Q6 state) subtracted from it.
  * The >> 12 step keeps its remainder (error feedback, 0..4095) and adds it to the next one, so no
@@ -251,7 +260,6 @@ static inline int32_t dc_block(int32_t x, int32_t *dc, int32_t *err)
     return x - ((*dc + 32) >> 6);
 }
 
-static int32_t lce[4];
 static inline int32_t lowcut1(int32_t x, int32_t *lc, int32_t *err, uint32_t sh)   /* x minus its one-pole low-pass */
 {
     int32_t e = x - *lc + *err, d = e >> sh;
@@ -264,55 +272,62 @@ static inline int32_t lowcut1(int32_t x, int32_t *lc, int32_t *err, uint32_t sh)
  * own envelope (a level-following trapezoid: odd harmonics), then band-passed ~220 Hz..1 kHz and added.
  * The low-pass has 4 poles (#42: with 2, the trapezoid rebuilt the 300 .. 600 Hz of the mix itself, late,
  * and cancelled up to 6 dB of it; now under 0.5 dB) */
-static int32_t sb_lp1, sb_lp2, sb_lp3, sb_lp4, sb_env, sb_h1, sb_h2, sb_hl;
-static inline int32_t spk_bass(int32_t m)
+static inline int32_t spk_bass_tone(int32_t m, master_tone_t *s)
 {
     int32_t a, t, u;
-    sb_lp1 += ((m - sb_lp1) * 692) >> 15;
-    sb_lp2 += ((sb_lp1 - sb_lp2) * 692) >> 15;
-    sb_lp3 += ((sb_lp2 - sb_lp3) * 692) >> 15;
-    sb_lp4 += ((sb_lp3 - sb_lp4) * 692) >> 15;
-    a = sb_lp4 < 0 ? -sb_lp4 : sb_lp4;
-    if (a > sb_env)
-        sb_env += (a - sb_env) >> 2;
-    else if (sb_env > 0)
-        sb_env -= (sb_env >> 11) + 1;
-    t = clamp(sb_lp4 * 8, -sb_env, sb_env);
-    sb_h1 += (t - sb_h1) >> 5;
-    u = t - sb_h1;
-    sb_h2 += (u - sb_h2) >> 5;
-    u -= sb_h2;
-    sb_hl += (u - sb_hl) >> 3;
-    return sb_hl + (sb_hl >> 1);      /* x1.5 (#180: x3 peaked at 1.5 .. 3.5 x a full-scale kick, the limiter */
+    s->sb_lp1 += ((m - s->sb_lp1) * 692) >> 15;
+    s->sb_lp2 += ((s->sb_lp1 - s->sb_lp2) * 692) >> 15;
+    s->sb_lp3 += ((s->sb_lp2 - s->sb_lp3) * 692) >> 15;
+    s->sb_lp4 += ((s->sb_lp3 - s->sb_lp4) * 692) >> 15;
+    a = s->sb_lp4 < 0 ? -s->sb_lp4 : s->sb_lp4;
+    if (a > s->sb_env)
+        s->sb_env += (a - s->sb_env) >> 2;
+    else if (s->sb_env > 0)
+        s->sb_env -= (s->sb_env >> 11) + 1;
+    t = clamp(s->sb_lp4 * 8, -s->sb_env, s->sb_env);
+    s->sb_h1 += (t - s->sb_h1) >> 5;
+    u = t - s->sb_h1;
+    s->sb_h2 += (u - s->sb_h2) >> 5;
+    u -= s->sb_h2;
+    s->sb_hl += (u - s->sb_hl) >> 3;
+    return s->sb_hl + (s->sb_hl >> 1);      /* x1.5 (#180: x3 peaked at 1.5 .. 3.5 x a full-scale kick, the limiter */
 }                                     /* pulled the mix down up to 16 dB on each hit and the buzz took over) */
 
-static inline void master_out(int32_t *l, int32_t *r)
+static inline void master_out_tone(int32_t *l, int32_t *r, master_tone_t *s)
 {
     int32_t al, ar, a;
-    *l = dc_block(*l, &dc_l, &dce_l);
-    *r = dc_block(*r, &dc_r, &dce_r);
+    *l = dc_block(*l, &s->dc_l, &s->dce_l);
+    *r = dc_block(*r, &s->dc_r, &s->dce_r);
     if (fx_lowcut) {                  /* two one-pole high-passes, error feedback as dc_block (the */
         uint32_t sh = fx_lowcut == 2u ? 5u : 6u;    /* rounded step stopped at |x - lc| < 32: an offset) */
-        int32_t b = fx_lowcut == 2u ? spk_bass((*l + *r) >> 1) : 0;
-        *l = lowcut1(*l, &lc_l1, &lce[0], sh);
-        *l = lowcut1(*l, &lc_l2, &lce[1], sh) + b;
-        *r = lowcut1(*r, &lc_r1, &lce[2], sh);
-        *r = lowcut1(*r, &lc_r2, &lce[3], sh) + b;
+        int32_t b = fx_lowcut == 2u ? spk_bass_tone((*l + *r) >> 1, s) : 0;
+        *l = lowcut1(*l, &s->lc_l1, &s->lce[0], sh);
+        *l = lowcut1(*l, &s->lc_l2, &s->lce[1], sh) + b;
+        *r = lowcut1(*r, &s->lc_r1, &s->lce[2], sh);
+        *r = lowcut1(*r, &s->lc_r2, &s->lce[3], sh) + b;
     }
     al = *l < 0 ? -*l : *l;
     ar = *r < 0 ? -*r : *r;
     a = al > ar ? al : ar;
-    if (a > lim_env)
-        lim_env += (a - lim_env) >> 2;
-    else if (lim_env > LIM_T)
-        lim_env -= ((lim_env - LIM_T) >> 12) + 1;
-    if (lim_env > LIM_T) {
-        int32_t g = (int32_t)(((uint32_t)LIM_T << 15) / (uint32_t)lim_env);   /* < 32768 */
+    if (a > s->lim_env)
+        s->lim_env += (a - s->lim_env) >> 2;
+    else if (s->lim_env > LIM_T)
+        s->lim_env -= ((s->lim_env - LIM_T) >> 12) + 1;
+    if (s->lim_env > LIM_T) {
+        int32_t g = (int32_t)(((uint32_t)LIM_T << 15) / (uint32_t)s->lim_env);   /* < 32768 */
         *l = ((*l >> 4) * g) >> 11;                      /* >> 4 first: |l| may be far above Q15 */
         *r = ((*r >> 4) * g) >> 11;
     }
     *l = softclip(*l);
     *r = softclip(*r);
+}
+
+static inline void master_out(int32_t *l, int32_t *r) { master_out_tone(l, r, &master_tone); }
+static inline void master_out_usb(int32_t *l, int32_t *r) { master_out_tone(l, r, &usb_out_tone); }
+static void master_out_usb_reset(void)
+{
+    memset(&usb_out_tone, 0, sizeof usb_out_tone);
+    usb_out_tone.lim_env = LIM_T;
 }
 
 /* length of one division (N_DIV order) in samples at the song tempo */
@@ -1441,3 +1456,25 @@ static void mix_block(int32_t *out, uint32_t n)
         out[2u * i + 1u] = r;
     }
 }
+
+/* the synth master's state used to be plain file-scope variables (the host tests still poke them to
+ * reset a run): keep those names as aliases of master_tone */
+#define lim_env master_tone.lim_env
+static inline int32_t spk_bass(int32_t m) { return spk_bass_tone(m, &master_tone); }
+#define lce master_tone.lce
+#define dc_l master_tone.dc_l
+#define dc_r master_tone.dc_r
+#define dce_l master_tone.dce_l
+#define dce_r master_tone.dce_r
+#define lc_l1 master_tone.lc_l1
+#define lc_l2 master_tone.lc_l2
+#define lc_r1 master_tone.lc_r1
+#define lc_r2 master_tone.lc_r2
+#define sb_lp1 master_tone.sb_lp1
+#define sb_lp2 master_tone.sb_lp2
+#define sb_lp3 master_tone.sb_lp3
+#define sb_lp4 master_tone.sb_lp4
+#define sb_env master_tone.sb_env
+#define sb_h1 master_tone.sb_h1
+#define sb_h2 master_tone.sb_h2
+#define sb_hl master_tone.sb_hl
