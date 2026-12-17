@@ -14,7 +14,7 @@
 
 > **Project status: paused / archived (2026-10-31).** There is no working FM-1. The unit was lost during the v1.8.4.4 flash, and the platform has no hardware recovery button. The source, releases, tests, web emulator and format notes are preserved; the roadmap is archived at [`ROADMAP.md`](ROADMAP.md). The browser emulator cannot cover long presses, key combos, key/knob combos or menu-button/keyboard combos, so firmware development needs a physical unit or a hardware-in-the-loop rig. See [`docs/HARDWARE-FAILURE.md`](docs/HARDWARE-FAILURE.md).
 
-> **LoomVibe (VIBE FM SDK port):** see [`loomvibe/`](loomvibe/README.md) – Loom's sound engine adapted to the VIBE FM SDK (480 × 320 touch UI, house layout, FOCUS, DAW params, state storage), testable in the VIBE emulator until the next hardware arrives.
+> **LoomVibe (VIBE FM SDK port):** see [`loomvibe/`](loomvibe/README.md) – Loom's sound engine adapted to the VIBE FM SDK (480 × 320 touch UI, house layout, FOCUS, DAW params, state storage), testable in the VIBE emulator until the next hardware arrives. Play it in Chrome via the [LoomVibe launcher page](https://co-oscillator.github.io/LoomVibe/) (download the `.wasm`, drop it onto the official [VIBE FM Playground](https://play.thefirmwarehub.com/)).
 
 ### Loom FM-1 Highlights
 - **5-Track Architecture (`1–4` + `D`):** 4 polyphonic synth/sampler tracks plus a dedicated 5th synthesized Drum track (`DRUM` with Analog & FM kits, choke groups, and per-lane mixing), each with its own color-coded neon UI theme.
