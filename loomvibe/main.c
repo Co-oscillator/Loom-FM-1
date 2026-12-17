@@ -83,7 +83,7 @@ void vibe_on_init(float sample_rate)
     lv_store_load(1);
     lv_daw_boot_sync();
     vibe_tempo_set((float)song.g[G_BPM]);
-    vibe_log("LoomVibe 1.1 (VIBE FM)");
+    vibe_log("LoomVibe 1.2 (VIBE FM)");
 }
 
 void vibe_on_audio(const float *in, float *out_l, float *out_r, int frames)

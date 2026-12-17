@@ -771,6 +771,248 @@ static void lv_draw_pat_list(void)
     vg_text("tap again to load · F2 / RETURN: back", 240, 268, VG_SMALL, UDIM, VG_CENTER);
 }
 
+/* ---- FM-1 FX visualisations, adapted to the 460 x 84 VIBE graph strip ---- */
+static uint32_t lv_rgb(int r, int g, int b)
+{
+    r = lv_clamp(r, 0, 255); g = lv_clamp(g, 0, 255); b = lv_clamp(b, 0, 255);
+    return ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)b;
+}
+static uint32_t lv_tone_rgb(uint32_t base, int32_t tone)
+{
+    int r = (int)((base >> 16) & 255u), g = (int)((base >> 8) & 255u), b = (int)(base & 255u);
+    if (tone < 0) {
+        int num = 64 + (tone * 36) / 64;
+        if (num < 18) num = 18;
+        r = r * num / 64; g = g * num / 64; b = b * num / 64;
+    } else if (tone > 0) {
+        r += (255 - r) * tone / 64;
+        g += (255 - g) * tone / 64;
+        b += (255 - b) * tone / 64;
+    }
+    return lv_rgb(r, g, b);
+}
+static uint32_t lv_isqrt_u32(uint32_t n)
+{
+    uint32_t root = 0, bit = 1u << 30;
+    while (bit > n) bit >>= 2;
+    while (bit) {
+        if (n >= root + bit) { n -= root + bit; root = (root >> 1) + bit; }
+        else root >>= 1;
+        bit >>= 2;
+    }
+    return root;
+}
+
+/* REVERB: the FM-1 cave – roof scales with SIZE, stalactites with DAMP, colour with TONE/type,
+   twinkling crystals in SPACE, type badge in the corner. */
+static void lv_draw_fx_reverb(void)
+{
+    int32_t rtype = lv_clamp(song.g[G_RTYPE], 0, 3);
+    int32_t size = lv_clamp(song.g[G_RSIZE], 0, 127);
+    int32_t damp = lv_clamp(song.g[G_RDAMP], 0, 127);
+    int32_t tone = lv_clamp(song.g[G_RTONE], -64, 63);
+    static const uint32_t BASE[4] = { 0xE1A04B, 0x37D7BE, 0xF0373C, 0xBE55FF };
+    uint32_t col = lv_tone_rgb(BASE[rtype], tone);
+    uint32_t dim_col = lv_tone_rgb(BASE[rtype], -50);
+    uint32_t dark_fill = lv_tone_rgb(BASE[rtype], -60);
+    const int32_t xc = 240, y_floor = 180;
+    const int32_t r_cave = 62 + (size * 126) / 127;      /* 62 .. 188 */
+    const int32_t h_cave = 26 + (size * 46) / 127;       /* 26 .. 72 */
+    vg_round(10, 102, 460, 84, 6, UCELL);
+    int32_t prev_x = xc - r_cave, prev_y = y_floor;
+    for (int32_t x = xc - r_cave; x <= xc + r_cave; x += 2) {
+        int32_t dx = x - xc, num = r_cave * r_cave - dx * dx;
+        if (num < 0) num = 0;
+        int32_t arch_h = (int32_t)lv_isqrt_u32((uint32_t)num) * h_cave / r_cave;
+        int32_t rough = ((((x * 37) ^ 0x55) & 7) - 3) * 3 / 4;
+        int32_t y_roof = y_floor - arch_h + rough;
+        if (y_roof < 106) y_roof = 106;
+        if (y_roof > y_floor) y_roof = y_floor;
+        if (y_floor > y_roof) vg_rect(x, y_roof, 2, y_floor - y_roof, dark_fill);
+        if (x > xc - r_cave) vg_line((float)prev_x, (float)prev_y, (float)x, (float)y_roof, 2.2f, col);
+        prev_x = x; prev_y = y_roof;
+    }
+    vg_line((float)(xc - r_cave - 6), (float)y_floor, (float)(xc + r_cave + 6), (float)y_floor, 1.8f, dim_col);
+    for (int32_t rx = xc - r_cave + 12; rx <= xc + r_cave - 12; rx += 22) {
+        vg_line((float)(rx - 3), (float)y_floor, (float)rx, (float)(y_floor - 3), 1.4f, dim_col);
+        vg_line((float)rx, (float)(y_floor - 3), (float)(rx + 3), (float)y_floor, 1.4f, dim_col);
+    }
+    int32_t nstals = 2 + (damp * 12) / 127;
+    int32_t span = (r_cave * 15) / 10;
+    int32_t step = span / (nstals + 1);
+    for (int32_t s = 0; s < nstals; s++) {
+        int32_t sx = xc - span / 2 + (s + 1) * step;
+        int32_t dx = sx - xc, num = r_cave * r_cave - dx * dx;
+        if (num < 0) num = 0;
+        int32_t arch_h = (int32_t)lv_isqrt_u32((uint32_t)num) * h_cave / r_cave;
+        int32_t sy = y_floor - arch_h;
+        if (sy < 108) sy = 108;
+        int32_t slen = 5 + ((s * 5 + 9) % 12);
+        if (sy + slen > y_floor - 2) slen = y_floor - 2 - sy;
+        if (slen < 2) slen = 2;
+        vg_line((float)(sx - 2), (float)sy, (float)sx, (float)(sy + slen), 1.6f, col);
+        vg_line((float)(sx + 2), (float)sy, (float)sx, (float)(sy + slen), 1.6f, col);
+        vg_line((float)(sx - 1), (float)sy, (float)(sx + 1), (float)sy, 1.4f, col);
+    }
+    if (rtype == 3) {
+        static const int8_t CX_OFF[10] = {-38, -25, -15, -6, 4, 12, 22, 32, -45, 42};
+        static const int8_t CY_OFF[10] = {18, 12, 22, 14, 20, 15, 24, 18, 30, 28};
+        uint32_t frame = fm1_ms / 50u;
+        uint32_t c_cyan = lv_rgb(0, 240, 255), c_white = 0xFFFFFF;
+        for (int32_t k = 0; k < 10; k++) {
+            int32_t kx = xc + (CX_OFF[k] * r_cave) / 60;
+            int32_t ky = y_floor - h_cave + CY_OFF[k];
+            if (ky >= y_floor - 2) ky = y_floor - 4;
+            if (ky < 108) ky = 108;
+            uint32_t tw = (frame / 4u + (uint32_t)k * 3u) & 7u;
+            uint32_t cc = (tw == 0 || tw == 1) ? c_white : (tw == 2 || tw == 3) ? c_cyan : dim_col;
+            vg_rect(kx - 1, ky, 3, 1, cc);
+            vg_rect(kx, ky - 1, 1, 3, cc);
+        }
+    }
+    const char *tname = N_RTYPE[rtype];
+    vg_round(18, 107, 50, 16, 3, col);
+    vg_text(tname, 43, 108, VG_BOLD, 0x111214, VG_CENTER);
+}
+
+/* CHORUS: FM-1 singing face(s) – one outline per voice, arched eyes, open mouth, animated sine wave
+   on the right whose density follows RATE and height follows DEPTH; tone red→blue. */
+static void lv_draw_fx_chorus(void)
+{
+    int32_t rate = lv_clamp(song.g[G_CRATE], 0, 127);
+    int32_t depth = lv_clamp(song.g[G_CDEPTH], 0, 127);
+    int32_t tone = lv_clamp(song.g[G_CTONE], -64, 63);
+    int32_t voices = lv_clamp(song.g[G_CVOICE], 0, 3) + 1;
+    int32_t u = lv_clamp(tone + 64, 0, 127);
+    int32_t r = 248 - (u * 200) / 127;
+    int32_t g = (u < 64) ? 24 + (u * 40) / 64 : 64 + ((u - 64) * 80) / 63;
+    int32_t b = 48 + (u * 200) / 127;
+    uint32_t col = lv_rgb(r, g, b);
+    uint32_t dim_col = lv_tone_rgb(col, -40);
+    vg_round(10, 102, 460, 84, 6, UCELL);
+    const int32_t x0 = 126, y0 = 147, R = 25;
+    for (int32_t v = voices - 1; v >= 1; v--) {
+        int32_t vx = x0 - v * 11, vy = y0 - v * 5;
+        uint32_t vcol = lv_tone_rgb(col, -25 - v * 14);
+        int32_t prev_vx = 0, prev_vy = 0;
+        for (int32_t a = 0; a <= 360; a += 10) {
+            uint32_t ph = (uint32_t)a * 0x01249249u;
+            int32_t px = vx + (osc_sine(ph) * R >> 15);
+            int32_t py = vy + (osc_sine(ph + 0x40000000u) * R >> 15);
+            if (a > 0) vg_line((float)prev_vx, (float)prev_vy, (float)px, (float)py, 1.8f, vcol);
+            prev_vx = px; prev_vy = py;
+        }
+    }
+    vg_circle((float)x0, (float)y0, (float)R, UCELL);
+    int32_t prev_fx = 0, prev_fy = 0;
+    for (int32_t a = 0; a <= 360; a += 10) {
+        uint32_t ph = (uint32_t)a * 0x01249249u;
+        int32_t px = x0 + (osc_sine(ph) * R >> 15);
+        int32_t py = y0 + (osc_sine(ph + 0x40000000u) * R >> 15);
+        if (a > 0) vg_line((float)prev_fx, (float)prev_fy, (float)px, (float)py, 2.2f, col);
+        prev_fx = px; prev_fy = py;
+    }
+    int32_t ex1 = x0 - 9, ex2 = x0 + 9, ey = y0 - 7;
+    vg_line((float)(ex1 - 4), (float)(ey + 2), (float)ex1, (float)(ey - 2), 2.2f, col);
+    vg_line((float)ex1, (float)(ey - 2), (float)(ex1 + 4), (float)(ey + 2), 2.2f, col);
+    vg_line((float)(ex2 - 4), (float)(ey + 2), (float)ex2, (float)(ey - 2), 2.2f, col);
+    vg_line((float)ex2, (float)(ey - 2), (float)(ex2 + 4), (float)(ey + 2), 2.2f, col);
+    int32_t mx0 = x0, my0 = y0 + 7, mrx = 6, mry = 9;
+    for (int32_t my = -mry; my <= mry; my++) {
+        int32_t num = mry * mry - my * my;
+        if (num < 0) continue;
+        int32_t mw = (int32_t)lv_isqrt_u32((uint32_t)num) * mrx / mry;
+        vg_line((float)(mx0 - mw), (float)(my0 + my), (float)(mx0 + mw), (float)(my0 + my), 1.0f, UCELL);
+    }
+    int32_t prev_mx = 0, prev_my = 0;
+    for (int32_t a = 0; a <= 360; a += 15) {
+        uint32_t ph = (uint32_t)a * 0x01249249u;
+        int32_t px = mx0 + (osc_sine(ph) * mrx >> 15);
+        int32_t py = my0 + (osc_sine(ph + 0x40000000u) * mry >> 15);
+        if (a > 0) vg_line((float)prev_mx, (float)prev_my, (float)px, (float)py, 2.2f, col);
+        prev_mx = px; prev_my = py;
+    }
+    vg_line((float)(mx0 - 3), (float)(my0 + 5), (float)(mx0 + 3), (float)(my0 + 5), 1.8f, dim_col);
+    int32_t x_start = 172, x_end = 448;
+    int32_t amp = 3 + (depth * 30) / 127;
+    uint32_t lfo_inc = 0x000F0000u + ((uint32_t)rate * 0x00880000u) / 127u;
+    uint32_t ph_anim = (uint32_t)fm1_ms * 0x00800000u;
+    int32_t prev_wx = x_start, prev_wy = y0;
+    for (int32_t x = x_start; x <= x_end; x++) {
+        uint32_t ph = ph_anim + (uint32_t)(x - x_start) * lfo_inc;
+        int32_t rel = x - x_start;
+        int32_t cur_amp = rel < 12 ? (amp * rel) / 12 : amp;
+        int32_t wy = y0 + (osc_sine(ph) * cur_amp >> 15);
+        if (x > x_start) vg_line((float)prev_wx, (float)prev_wy, (float)x, (float)wy, 2.2f, col);
+        prev_wx = x; prev_wy = wy;
+    }
+    char vb[16]; vb[0] = (char)('0' + voices);
+    lv_str_cpy(vb + 1, 14, voices == 1 ? " VOICE" : " VOICES");
+    vg_round(18, 107, 60, 16, 3, col);
+    vg_text(vb, 48, 108, VG_BOLD, 0x111214, VG_CENTER);
+}
+
+/* DELAY: FM-1 bouncing trampoline line and dots – tape amount sets thickness/wobble, time sets bounce
+   tempo, feedback the number of dots, cross the stereo split into two angled lines. */
+static void lv_draw_fx_delay(void)
+{
+    int32_t time_val = lv_clamp(song.g[G_DTIME], 0, 102);
+    int32_t fdbk = lv_clamp(song.g[G_DFDBK], 0, 120);
+    int32_t tape = lv_clamp(song.g[G_DCOLOR], 0, 127);
+    int32_t cross = lv_clamp(song.g[G_DMIX], 0, 127);
+    uint32_t col_tramp = 0xFFAF32, col_dot = 0x50F078, col_core = 0xFFFFFF;
+    vg_round(10, 102, 460, 84, 6, UCELL);
+    const int32_t xc = 240, yc = 146;
+    int32_t half_len = 92 - (cross * 26) / 127;
+    int32_t thickness = 1 + (tape * 3) / 127;
+    int32_t wobble_amp = (tape * 7) / 127;
+    int32_t n_dots = 1 + (fdbk * 15) / 120;
+    if (n_dots > 16) n_dots = 16;
+    int32_t sin_t = (cross * 23170) / 127;
+    int32_t cos_t = 32768 - (cross * 9598) / 127;
+    int32_t n_lines = (cross > 4) ? 2 : 1;
+    uint32_t frame = (uint32_t)fm1_ms / 16u;
+    for (int32_t l = 0; l < n_lines; l++) {
+        int32_t s_ang = (l == 0) ? sin_t : -sin_t;
+        int32_t prev_x = xc, prev_y = yc;
+        int32_t first = 1;
+        for (int32_t u = -half_len; u <= half_len; u += 2) {
+            int32_t wob = 0;
+            if (wobble_amp > 0)
+                wob = (osc_sine((uint32_t)((int32_t)u * 0x01800000) + frame * 0x04000000u) * wobble_amp) >> 15;
+            int32_t ox = (u * cos_t - wob * s_ang) >> 15;
+            int32_t oy = (u * s_ang + wob * cos_t) >> 15;
+            int32_t x = xc + (int32_t)(ox * 1.85f);
+            int32_t y = yc + (int32_t)(oy * 0.52f);
+            if (!first) vg_line((float)prev_x, (float)prev_y, (float)x, (float)y, (float)thickness + 1.0f, col_tramp);
+            if (first) { vg_rect(x - 2, y - 2, 4, 4, UCELL2); first = 0; }
+            prev_x = x; prev_y = y;
+        }
+        vg_rect(prev_x - 2, prev_y - 2, 4, 4, UCELL2);
+        uint32_t bounce_inc = ((uint32_t)(105 - time_val) * 0x00800000u) + 0x01000000u;
+        int32_t bounce_h = 24;
+        for (int32_t d = 0; d < n_dots; d++) {
+            int32_t u_dot = (n_dots == 1) ? 0 : (-half_len * 7 / 10 + (d * (half_len * 14 / 10)) / (n_dots - 1));
+            uint32_t phase = frame * bounce_inc + (uint32_t)((0x100000000ULL * (uint64_t)d) / (uint64_t)n_dots);
+            int32_t h = (osc_sine(phase) * bounce_h) >> 15;
+            if (h < 0) h = -h;
+            int32_t dx = (u_dot * cos_t - h * s_ang) >> 15;
+            int32_t dy = (u_dot * s_ang - h * cos_t) >> 15;
+            int32_t dot_x = xc + (int32_t)(dx * 1.85f);
+            int32_t dot_y = yc + (int32_t)(dy * 0.52f);
+            if (dot_x < 14) dot_x = 14; if (dot_x > 466) dot_x = 466;
+            if (dot_y < 108) dot_y = 108; if (dot_y > 181) dot_y = 181;
+            int32_t bx = xc + (int32_t)(((u_dot * cos_t) >> 15) * 1.85f);
+            int32_t by = yc + (int32_t)(((u_dot * s_ang) >> 15) * 0.52f);
+            vg_rect(bx - 1, by - 1, 2, 2, UCELL2);
+            vg_rect(dot_x - 2, dot_y - 2, 4, 4, col_dot);
+            vg_rect(dot_x - 1, dot_y - 1, 2, 2, col_core);
+        }
+    }
+    vg_round(18, 107, 50, 16, 3, col_tramp);
+    vg_text("ECHO", 43, 108, VG_BOLD, 0x111214, VG_CENTER);
+}
+
 static void lv_draw_visual(void)
 {
     const int16_t *p = TSEL->p;
@@ -912,28 +1154,11 @@ static void lv_draw_visual(void)
             vg_text(b, 24, 110, VG_BIG, col, VG_LEFT);
             vg_text("DRY / WET BALANCE", 24, 150, VG_MED, UDIM, VG_LEFT);
         } else if (lv_sub == 4) {
-            vg_round(10, 102, 460, 84, 6, UCELL);
-            vg_text("TAPE DELAY", 24, 108, VG_MED, UDIM, VG_LEFT);
-            vg_text("TIME · FDBK · TAPE · CROSS", 24, 128, VG_MED, col, VG_LEFT);
-            char b[40]; b[0] = 0; lv_str_cat(b, sizeof b, "TIME "); lv_str_cat(b, sizeof b, k[0].value);
-            lv_str_cat(b, sizeof b, k[0].unit); lv_str_cat(b, sizeof b, " · FDBK "); lv_str_cat(b, sizeof b, k[1].value);
-            lv_str_cat(b, sizeof b, k[1].unit);
-            vg_text(b, 24, 158, VG_MED, UDIM, VG_LEFT);
+            lv_draw_fx_delay();
         } else if (lv_sub == 5) {
-            vg_round(10, 102, 460, 84, 6, UCELL);
-            vg_text("REVERB", 24, 108, VG_MED, UDIM, VG_LEFT);
-            vg_text("TYPE · SIZE · DAMP · TONE", 24, 128, VG_MED, col, VG_LEFT);
-            char b[40]; b[0] = 0; lv_str_cat(b, sizeof b, "MODEL "); lv_str_cat(b, sizeof b, k[0].value);
-            lv_str_cat(b, sizeof b, " · SIZE "); lv_str_cat(b, sizeof b, k[1].value); lv_str_cat(b, sizeof b, k[1].unit);
-            vg_text(b, 24, 158, VG_MED, UDIM, VG_LEFT);
+            lv_draw_fx_reverb();
         } else if (lv_sub == 6) {
-            vg_round(10, 102, 460, 84, 6, UCELL);
-            vg_text("CHORUS", 24, 108, VG_MED, UDIM, VG_LEFT);
-            vg_text("CRT · CDP · TONE · VOIC", 24, 128, VG_MED, col, VG_LEFT);
-            char b[40]; b[0] = 0; lv_str_cat(b, sizeof b, "RATE "); lv_str_cat(b, sizeof b, k[0].value);
-            lv_str_cat(b, sizeof b, k[0].unit); lv_str_cat(b, sizeof b, " · DEPTH "); lv_str_cat(b, sizeof b, k[1].value);
-            lv_str_cat(b, sizeof b, k[1].unit);
-            vg_text(b, 24, 158, VG_MED, UDIM, VG_LEFT);
+            lv_draw_fx_chorus();
         } else if (lv_sub == 7) {
             vg_round(10, 102, 460, 84, 6, UCELL);
             vg_text("SIDECHAIN", 24, 108, VG_MED, UDIM, VG_LEFT);

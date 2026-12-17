@@ -1,6 +1,6 @@
 {
   "name": "LOOMVIBE",
-  "version": "1.1",
+  "version": "1.2",
   "author": "Loom FM-1 / VIBE FM SDK port",
   "description": "Loom 5-track groovebox (14 engines, 64-step sequencer, FX, chord pads) for VIBE FM and Loom hardware",
   "license": "GPL-3.0-only"
