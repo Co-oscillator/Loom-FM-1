@@ -168,9 +168,9 @@ static int motion_put(track_t *t, uint32_t step, uint32_t id, int16_t value, uin
 {
     uint32_t k = trk_index(t), i, f;
     const param_desc_t *d;
-    /* The place byte holds the track in its top two bits: tracks 0..3. The dedicated DRUM track (4) needs
-     * FUN11's wider record; until then it has no automation or locks (refused, not aliased onto track 1). */
-    if (k >= NPART || step >= NSTEP || !motion_param(id)) return 1;
+    /* The place byte holds the track in its top two bits: tracks 0..3. The extra melodic tracks (4..6)
+     * and the dedicated DRUM track have no automation or locks in this build (refused, never aliased). */
+    if (k >= 4u || step >= NSTEP || !motion_param(id)) return 1;
     d = param_desc_of(eng_idx(t->eng_req), id);
     if (value < d->min || value > d->max || value < -64 || value > 127) return 1;
     value = (int16_t)param_fit(d, value);                    /* (a retired KIT: the kit it plays) */
@@ -221,7 +221,7 @@ static uint32_t motion_clear_locks(track_t *t, uint32_t step)
 static int motion_capture(track_t *t, uint32_t id, int16_t value)
 {
     uint32_t k = trk_index(t), idx, len, period, f;
-    if (!motion_param(id)) return 0;
+    if (k >= 4u || !motion_param(id)) return 0;
     if (!rec_on(t) || t != TSEL) {
         /* A live edit becomes a new base, even when an earlier motion value is
          * currently sounding. Subsequent recorded events can still override it. */

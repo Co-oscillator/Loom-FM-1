@@ -262,10 +262,13 @@ static const struct {
 
 /* the parts at power-on (engine, preset, PATTERNS[n - 1] in the sequencer, 0 = empty: all are): T1..T4 melodic + DRUM */
 static const uint8_t TRK_DEF[NTRK][3] = {
-    {0, 4, 0},         /* T1: SUBTRACTIVE (Acid Bass) */
+    {0, 4, 0},         /* T1: ANALOG (Acid Bass) */
     {ENGI_FM6, 4, 0},  /* T2: FM6 (FM Pad) */
-    {2, 0, 0},         /* T3: WAVETABLE */
-    {3, 0, 0},         /* T4: SAMPLER */
-    {ENGI_DRUM, 0, 0}  /* DRUM: DEDICATED LOOM DRUM KIT */
+    {2, 0, 0},         /* T3: PHASE */
+    {3, 0, 0},         /* T4: LOFI */
+    {ENGI_WAVETABLE, 0, 0}, /* T5: WAVETABLE */
+    {4, 0, 0},         /* T6: SAMPLE (PIANO) */
+    {7, 0, 0},         /* T7: WHEEL (FULL ORGAN) */
+    {ENGI_DRUM, 0, 0}  /* DRM: DEDICATED LOOM DRUM KIT */
 };
 static uint32_t trk_def_engine(uint32_t i) { return TRK_DEF[i % NTRK][0]; }

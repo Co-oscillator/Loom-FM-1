@@ -32,7 +32,8 @@ static const char *lv_itoa_s(int v, char *b) { return vg_itoa(v, b); }
 static int lv_param_kept(uint32_t i)
 {
     return i == P_LEVEL || i == P_PAN || i == P_MUTE || (i >= P_AMODE && i <= P_SGATE) ||
-           (i >= P_SLCR && i <= P_SLDEPTH) || i == P_CHRD || i == P_VOIC || i == P_SQNT;
+           (i >= P_SLCR && i <= P_SLDEPTH) || (i >= P_M1SRC && i <= P_M4AMT) ||
+           i == P_CHRD || i == P_VOIC || i == P_SQNT;
 }
 static uint32_t lv_preset_orig(const engine_t *e, uint32_t k)
 {
@@ -114,7 +115,8 @@ static int lv_q_push(uint8_t type, uint8_t a, uint8_t b, uint8_t c, uint8_t d, f
     lv_qw = w + 1u;
     return 1;
 }
-static void lv_q_panic(uint32_t mask) { lv_q_push(LVQ_PANIC, (uint8_t)(mask & 31u), 0, 0, 0, 0); }
+#define LV_TRK_MASK ((1u << NTRK) - 1u)
+static void lv_q_panic(uint32_t mask) { lv_q_push(LVQ_PANIC, (uint8_t)(mask & LV_TRK_MASK), 0, 0, 0, 0); }
 static void lv_q_note(uint8_t kind, uint8_t src, uint8_t track, uint8_t note, uint8_t down, float vel)
 {
     lv_q_push(LVQ_NOTE, (uint8_t)((kind & 3u) | (down ? 4u : 0u)), src, track, note, vel);
@@ -285,6 +287,25 @@ static void lv_process_queue(void)
 }
 
 /* ---- engine reset / boot ---- */
+/* factory patterns at power-on for T1..T7 + DRM (ACID PAD MELODY KEYS BELL PAD KEYS BEAT) */
+static const uint8_t LV_BOOT_PAT[NTRK] = {0, 4, 2, 5, 6, 4, 5, 11};
+static void lv_track_default(track_t *t, uint32_t k)
+{
+    for (uint32_t i = 0; i < P_E0; i++) t->p[i] = TP[i].def;
+    for (uint32_t i = 0; i < 16u; i++) t->arp_pat[i] = 0x80u;
+    t->arp_pstep = 0;
+    t->arp_mode_seen = 0xFFu;
+    motion_reset(t);
+    for (uint32_t i = 0; i < NSTEP; i++) lv_step_clear(&t->step[i]);
+    lv_sound_values(t, TRK_DEF[k % NTRK][0], TRK_DEF[k % NTRK][1], 1);
+    t->p[P_SCALE] = 1;   /* MAJ: Loom's default CHR made generated padtriad chords chromatic clusters */
+    uint32_t p = LV_BOOT_PAT[k % NTRK] % NPATTERNS;
+    for (uint32_t i = 0; i < NSTEP; i++) {
+        lv_grid_to_step(&t->step[i], PATTERNS[p].note, PATTERNS[p].flags, i, 16);
+        if (drum_track(t)) step_to_grid(&t->step[i]);
+    }
+    t->p[P_SLEN] = 16;
+}
 static void lv_engine_boot(void)
 {
     chain_defaults(&chain_config);
@@ -293,36 +314,18 @@ static void lv_engine_boot(void)
     loom_drum_init();
     for (uint32_t k = 0; k < NTRK; k++) {
         track_t *t = &trk[k];
-        for (uint32_t i = 0; i < P_E0; i++) t->p[i] = TP[i].def;
-        for (uint32_t i = 0; i < 16u; i++) t->arp_pat[i] = 0x80u;
-        t->arp_pstep = 0;
-        t->arp_mode_seen = 0xFFu;
-        motion_reset(t);
-        for (uint32_t i = 0; i < NSTEP; i++) lv_step_clear(&t->step[i]);
-        lv_sound_values(t, TRK_DEF[k][0], TRK_DEF[k][1], 1);
-        t->p[P_SCALE] = 1;   /* MAJ: Loom's default CHR made generated padtriad chords chromatic clusters */
+        lv_track_default(t, k);
         t->engine = t->eng_req;
         eng_mem_claim(t);
-        if (TRK_DEF[k][2] && k < NPART) {
-            uint32_t p = TRK_DEF[k][2] - 1u;
-            for (uint32_t i = 0; i < NSTEP; i++) lv_grid_to_step(&t->step[i], PATTERNS[p].note, PATTERNS[p].flags, i, 16);
-            t->p[P_SLEN] = 16;
-        }
-    }
-    /* a fresh start plays a groove at once: Loom's own starting sounds with matching factory patterns */
-    {
-        static const uint8_t BOOT_PAT[NTRK] = {0, 4, 2, 5, 11};   /* ACID, PAD, MELODY, KEYS, BEAT */
-        for (uint32_t k = 0; k < NTRK; k++) {
-            track_t *t = &trk[k];
-            uint32_t p = BOOT_PAT[k] % NPATTERNS;
-            for (uint32_t i = 0; i < NSTEP; i++) {
-                lv_grid_to_step(&t->step[i], PATTERNS[p].note, PATTERNS[p].flags, i, 16);
-                if (drum_track(t)) step_to_grid(&t->step[i]);
-            }
-            t->p[P_SLEN] = 16;
-        }
     }
     macro_init();
+    /* reset the live performance FX / patch layer (perform.c): latched toggles off, macro knobs neutral */
+    perf_held = 0;
+    perf_latched = 0;
+    perf_kill = 0;
+    perf_latch_on = 1;                   /* UI toggles effects/mutes as latches */
+    for (int i = 0; i < 4; i++) perf_k[i] = 0;
+    for (int i = 0; i < NTRK; i++) pf.mg[i] = 32768;
     song.sel = 0;
     song.octave = 0;
     song.grid = 0;
@@ -379,9 +382,32 @@ static int lv_pattern_load(track_t *t, uint32_t n)
     return 1;
 }
 
+/* ---- live performance FX macros (perform.c perf_k) and Patch macro helpers ---- */
+static int lv_perf_k_get(int i)
+{
+    if (i < 0 || i > 3) return 0;
+    int v = (int)perf_k[i];
+    if (i == 3 && !perf_harm_on()) return 100 - v;
+    return v;
+}
+static void lv_perf_k_set(int i, int v)
+{
+    if (i < 0 || i > 3) return;
+    if (i == 0) v = clamp(v, -100, 100);
+    else v = clamp(v, 0, 100);
+    if (i == 3 && !perf_harm_on()) v = 100 - v;
+    perf_k[i] = (int8_t)v;
+}
+static void lv_perf_reset_latched(void)
+{
+    perf_held = 0;
+    perf_latched = 0;
+}
+
 /* ---- state file (vibe_store_*) ---- */
 #define LV_SAVE_MAGIC 0x4C564231u   /* "LVB1" */
-#define LV_SAVE_VER   3u
+#define LV_SAVE_VER   4u            /* v4: 8 tracks (7 melodic + DRM) + 8 patch macros */
+#define LV_SAVE_TRK_OLD 5u          /* v2/v3: T1..T4 + DRM */
 typedef struct {
     int16_t p[P_COUNT];
     uint8_t eng_req, preset;
@@ -398,6 +424,7 @@ typedef struct {
     uint8_t solo, arm, click_mode_v, click_lvl_v, cin_bars_v;
     uint8_t rsv[5];
     lv_save_trk_t t[NTRK];
+    macro_t macros[NMACROS];
 } lv_save_t;
 static lv_save_t lv_save;
 static uint8_t lv_solo_mask, lv_arm_mask;
@@ -421,17 +448,55 @@ static void lv_store_save(void)
         for (uint32_t i = 0; i < 16u; i++) st->arp_pat[i] = t->arp_pat[i];
         for (uint32_t i = 0; i < NSTEP; i++) st->step[i] = t->step[i];
     }
+    memcpy(lv_save.macros, loom_macros, sizeof lv_save.macros);
     vibe_store_write("loomvibe.sav", &lv_save, (int)sizeof lv_save);
+}
+static uint8_t lv_remap_old_mask(uint8_t m)
+{
+    /* old tracks 0..3 stay, old track 4 (DRM) moves to NPART (index 7) */
+    uint8_t out = (uint8_t)(m & 0x0Fu);
+    if (m & 0x10u) out |= (uint8_t)(1u << NPART);
+    return out;
+}
+static void lv_load_track(lv_save_trk_t *st, uint32_t k)
+{
+    track_t *t = &trk[k];
+    for (uint32_t i = 0; i < P_COUNT; i++) t->p[i] = st->p[i];
+    t->eng_req = st->eng_req < NENGINES ? st->eng_req : (uint8_t)TRK_DEF[k % NTRK][0];
+    if (k >= NPART) t->eng_req = ENGI_DRUM;
+    t->preset = st->preset;
+    for (uint32_t i = 0; i < 16u; i++) t->arp_pat[i] = st->arp_pat[i];
+    for (uint32_t i = 0; i < NSTEP; i++) t->step[i] = st->step[i];
+    for (uint32_t i = 0; i < P_COUNT; i++) {
+        const param_desc_t *d = track_desc(t, i);
+        if (d) t->p[i] = (int16_t)clamp(t->p[i], d->min, d->max);
+    }
+    fm6_track_loaded(t);
 }
 static int lv_store_load(int boot)
 {
+    memset(&lv_save, 0, sizeof lv_save);
     int r = vibe_store_read("loomvibe.sav", &lv_save, (int)sizeof lv_save);
-    if (r != (int)sizeof lv_save || lv_save.magic != LV_SAVE_MAGIC ||
-        (lv_save.ver != LV_SAVE_VER && lv_save.ver != 2u))
-        return 0;
-    if (lv_save.ver == 2u) {
+    if (lv_save.magic != LV_SAVE_MAGIC) return 0;
+    const int old_size = (int)(offsetof(lv_save_t, t) + LV_SAVE_TRK_OLD * sizeof(lv_save_trk_t));
+    int is_old = (lv_save.ver == 2u || lv_save.ver == 3u) && r == old_size;
+    int is_new = lv_save.ver == LV_SAVE_VER && r == (int)sizeof lv_save;
+    if (!is_old && !is_new) return 0;
+
+    if (is_old) {
+        /* v2/v3 stored T1..T4 + DRM (index 4). Move old DRM to index NPART and fill T5..T7 defaults;
+         * the v4 macro block is absent, so start from the factory macros. */
+        static lv_save_trk_t moved;
+        moved = lv_save.t[4];
+        for (uint32_t k = 0; k < 3u; k++) lv_track_default(&trk[4u + k], 4u + k);
+        lv_save.t[NPART] = moved;
+        for (uint32_t k = 0; k < 4u; k++) lv_track_default(&trk[k], k); /* defaults for safety, overwritten below */
+        macro_init();
+        if (lv_save.sel == 4) lv_save.sel = (int8_t)NPART;
+    }
+    if (is_old && lv_save.ver == 2u) {
         /* draft v2 stored Loom's default CHR scale; use MAJ so generated pad chords are triads */
-        for (uint32_t k = 0; k < NTRK; k++)
+        for (uint32_t k = 0; k < LV_SAVE_TRK_OLD; k++)
             if (lv_save.t[k].p[P_SCALE] == 0) lv_save.t[k].p[P_SCALE] = 1;
     }
     for (uint32_t i = 0; i < G_COUNT; i++) song.g[i] = lv_save.g[i];
@@ -439,31 +504,39 @@ static int lv_store_load(int boot)
     song.master_q12 = lv_save.master_q12 <= 4096 ? lv_save.master_q12 : 4096;
     song.sel = (uint8_t)(lv_save.sel >= 0 && lv_save.sel < NTRK ? lv_save.sel : 0);
     song.octave = (int8_t)clamp(lv_save.octave, -3, 3);
-    lv_solo_mask = lv_save.solo & 31u; lv_arm_mask = lv_save.arm & 31u;
+    if (is_old) {
+        lv_solo_mask = lv_remap_old_mask(lv_save.solo);
+        lv_arm_mask = lv_remap_old_mask(lv_save.arm);
+    } else {
+        lv_solo_mask = lv_save.solo & LV_TRK_MASK;
+        lv_arm_mask = lv_save.arm & LV_TRK_MASK;
+    }
     perf_solo = lv_solo_mask;
     click_mode = lv_save.click_mode_v <= 2u ? lv_save.click_mode_v : 0;
     click_lvl = lv_save.click_lvl_v <= 2u ? lv_save.click_lvl_v : 1;
     cin_bars = lv_save.cin_bars_v <= 2u ? lv_save.cin_bars_v : 0;
     song.rec = lv_arm_mask;
     for (uint32_t k = 0; k < NTRK; k++) {
-        lv_save_trk_t *st = &lv_save.t[k];
-        track_t *t = &trk[k];
-        for (uint32_t i = 0; i < P_COUNT; i++) t->p[i] = st->p[i];
-        t->eng_req = st->eng_req < NENGINES ? st->eng_req : (uint8_t)TRK_DEF[k][0];
-        if (k >= NPART) t->eng_req = ENGI_DRUM;
-        t->preset = st->preset;
-        for (uint32_t i = 0; i < 16u; i++) t->arp_pat[i] = st->arp_pat[i];
-        for (uint32_t i = 0; i < NSTEP; i++) t->step[i] = st->step[i];
-        for (uint32_t i = 0; i < P_COUNT; i++) {
-            const param_desc_t *d = track_desc(t, i);
-            if (d) t->p[i] = (int16_t)clamp(t->p[i], d->min, d->max);
-        }
-        fm6_track_loaded(t);
-        if (boot) { t->engine = t->eng_req; eng_mem_claim(t); }
+        if (is_old && k >= 4u && k < NPART) continue;      /* T5..T7 already defaulted */
+        if (is_old && k == 4u) continue;                   /* old DRM lives at t[4], now copied to t[NPART] */
+        lv_load_track(&lv_save.t[k], k);
+        if (boot) { trk[k].engine = trk[k].eng_req; eng_mem_claim(&trk[k]); }
     }
-    macro_sync_from_tracks();
+    if (is_new) {
+        memcpy(loom_macros, lv_save.macros, sizeof loom_macros);
+        for (uint32_t m = 0; m < NMACROS; m++) {
+            loom_macros[m].src = (uint8_t)clamp(loom_macros[m].src, 0, MS_N - 1);
+            loom_macros[m].val = (uint8_t)clamp(loom_macros[m].val, 0, 127);
+            for (uint32_t d = 0; d < NMACRO_DESTS; d++) {
+                macro_dest_t *dc = &loom_macros[m].dest[d];
+                dc->trk = (uint8_t)clamp(dc->trk, 0, NTRK - 1);
+                dc->dest = (uint8_t)clamp(dc->dest, 0, 14);
+                dc->amt = (int8_t)clamp(dc->amt, -64, 63);
+            }
+        }
+    }
     vibe_tempo_set((float)song.g[G_BPM]);
-    if (!boot) lv_q_panic(31u);
+    if (!boot) lv_q_panic(LV_TRK_MASK);
     return 1;
 }
 

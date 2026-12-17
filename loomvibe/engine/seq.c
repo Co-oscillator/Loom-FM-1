@@ -63,8 +63,14 @@ static int32_t midi_base(void)
     uint32_t r = (uint32_t)song.g[G_ROUTE];
     return r == 1u ? -1 : r ? (int32_t)(r - 1u) * 4 : 0;
 }
-/* MIDI channel 0..15 of track i (notes -> MIDI out): its channel in ROUT's block (SEL, CH1-4: 1..4) */
-static uint32_t trk_midi_ch(uint32_t i) { return (midi_base() > 0 ? (uint32_t)midi_base() : 0u) + i % NTRK; }
+/* MIDI channel 0..15 of track i (notes -> MIDI out): route CH1-7/SEL uses channels 1..NTRK;
+ * the four-channel blocks (CH5-8..CH13-16) keep their four channels for parts 1..4. */
+static uint32_t trk_midi_ch(uint32_t i)
+{
+    int32_t b = midi_base();
+    if (b > 0) return (uint32_t)b + (i < NPART ? i % 4u : 3u);
+    return i % 16u;
+}
 
 /* Every note the FM-1 generates (keys, chords, progression strums, arpeggiator, sequencer, step
  * preview) ends in seq_note_on / seq_note_off. MIDI OUT is sent here, so the host receives the
@@ -1461,16 +1467,28 @@ static void seq_tick(track_t *t, uint32_t n)
         seq_ratchet(t, period);
 }
 
-/* MIDI in: the track a channel plays (0..15): G_ROUTE CH1-4 (0) channels 1..4 their parts (5..16 never get
- * here: midi_event drops them), SEL (1) every channel the selected track; CH5-8 .. CH13-16 (2..4) as CH1-4 on
- * their four channels (midi_base) */
+/* MIDI in: the track a channel plays (0..15): G_ROUTE CH1-7 (0) channels 1..7 play parts 1..7,
+ * SEL (1) every channel the selected track; CH5-8 .. CH13-16 (2..4) map their four channels to
+ * parts 1..4 (midi_base). Tracks 5..7 are played on channels 5..7 or with SEL. */
 static uint8_t midi_route;                 /* the G_ROUTE events_block last saw (a change to a block: midi_route_block) */
 static int midi_in_block(uint32_t ch)      /* ch is one of ROUT's block (not with SEL) */
 {
-    int32_t b = midi_base();
-    return b >= 0 && ch - (uint32_t)b < NPART;
+    uint32_t r = (uint32_t)song.g[G_ROUTE];
+    if (r == 1u)
+        return 0;
+    if (!r)
+        return ch < NPART;
+    int32_t b = (int32_t)(r - 1u) * 4;
+    return ch >= (uint32_t)b && ch - (uint32_t)b < 4u && ch - (uint32_t)b < NPART;
 }
-static track_t *midi_track(uint32_t ch) { return midi_in_block(ch) ? &trk[ch - (uint32_t)midi_base()] : TSEL; }
+static track_t *midi_track(uint32_t ch)
+{
+    if (!midi_in_block(ch))
+        return TSEL;
+    if (song.g[G_ROUTE] == 0)
+        return &trk[ch % NTRK];
+    return &trk[(ch - (uint32_t)midi_base()) % NTRK];
+}
 
 #include "midi_control.c"
 #include "midi_clock.c"

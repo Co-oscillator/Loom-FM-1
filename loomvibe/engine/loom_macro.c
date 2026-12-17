@@ -63,8 +63,8 @@ void macro_sync_from_tracks(void)
 
 const char *macro_trk_name(uint8_t trk_idx)
 {
-    static const char *const TRK_NAMES[] = {"T1", "T2", "T3", "T4", "DRM"};
-    return TRK_NAMES[trk_idx < 5 ? trk_idx : 0];
+    static const char *const TRK_NAMES[NTRK] = {"T1", "T2", "T3", "T4", "T5", "T6", "T7", "DRM"};
+    return TRK_NAMES[trk_idx < NTRK ? trk_idx : 0];
 }
 
 const char *macro_dest_name(uint8_t trk_idx, uint8_t dest_id)
@@ -76,11 +76,9 @@ const char *macro_dest_name(uint8_t trk_idx, uint8_t dest_id)
     if (dest_id <= 6) return COMMON[dest_id];
     if (dest_id >= 7 && dest_id <= 14) {
         uint8_t ep = dest_id - 7;
-        if (trk_idx == 4) {
-            static const char *const DRUM_NAMES[] = {
-                "KICK", "SNAR", "CLAP", "HATS", "CYMB", "TOM", "PERC", "BELL"
-            };
-            return DRUM_NAMES[ep];
+        if (trk_idx == NPART) {
+            const param_desc_t *pd = &TP[P_LN0 + ep];
+            return pd->label ? pd->label : "OFF";
         }
         const track_t *t = &trk[trk_idx < NTRK ? trk_idx : 0];
         const param_desc_t *pd = track_desc(t, P_E0 + ep);
@@ -97,9 +95,9 @@ int macro_is_assigned(uint32_t m)
 {
     if (m >= NMACROS) return 0;
     const macro_t *mc = &loom_macros[m];
-    if (mc->src != MS_KNOB) return 0;
+    if (mc->src == MS_OFF) return 0;
     for (uint32_t d = 0; d < NMACRO_DESTS; d++) {
-        if (mc->dest[d].dest != 0) return 1;
+        if (mc->dest[d].dest != 0 && mc->dest[d].amt != 0) return 1;
     }
     return 0;
 }

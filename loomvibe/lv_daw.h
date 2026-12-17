@@ -8,7 +8,8 @@
 #define LV_MAXP 256
 enum {
     PM_TRACK = 1, PM_GLOBAL, PM_SC, PM_MASTER, PM_CLICK, PM_COUNTIN,
-    PM_MIXLVL, PM_MIXPAN, PM_MIXMUTE, PM_MIXSOLO, PM_MIXARM, PM_MIXSEL
+    PM_MIXLVL, PM_MIXPAN, PM_MIXMUTE, PM_MIXSOLO, PM_MIXARM, PM_MIXSEL,
+    PM_MACRO, PM_PFK
 };
 typedef struct { uint8_t kind, trk, id; } lv_pmap_t;
 
@@ -21,13 +22,15 @@ static char lv_pgroup_pool[LV_MAXP][24];
 static int lv_nparam;
 
 static const vibe_card lv_editor_cards[] = {
-    { "SOUND", 12, "Loom engine, envelope, LFO, arp, scale and chord" },
+    { "SOUND", 12, "Loom engine, envelope, LFO, sends and mixer (T1-T7, DRM)" },
     { "TEMPO", 6, "Tempo, swing, master and tune" },
     { "SYS", 6, "Click, count-in, routing, clock" },
     { "TAPE DELAY", 6, "Global tape echo (FX tab)" },
-    { "REVERB", 6, "Global hall / room / spring reverb (FX tab)" },
+    { "REVERB", 6, "Global hall / room / spring / space reverb (FX tab)" },
     { "CHORUS", 6, "Global chorus (FX tab)" },
     { "SIDECHAIN", 6, "Global ducking envelope and trigger (FX tab)" },
+    { "MACROS", 6, "Patch performance macros 1-8 (values)" },
+    { "LIVE FX", 6, "Live performance FX macros: filter, crush, throw, depth" },
 };
 
 static void lv_mk_id(char *out, const char *a, int num, const char *b)
@@ -122,23 +125,21 @@ static void lv_add_global_param(uint8_t g, const char *suffix, const char *tab, 
                  d->unit ? d->unit : "", steps, d->names, group);
 }
 
-/* the per-track list (suffix ids are stable: never rename an existing id) */
+/* the per-track list (suffix ids are stable: never rename an existing id).
+ * 14 core track parameters per track; the full sound edit stays on the device UI and its eight E0..E7
+ * engine params here cover the engine's own controls. 8 tracks x (5 mix + 14 core + 8 engine) + 25 global
+ * + 8 patch macro values + 4 live FX macros = 253 parameters (the SDK's limit is 256). */
 typedef struct { uint16_t id; const char *suffix; } lv_tparam_def;
 static const lv_tparam_def LV_TPARAMS[] = {
     { P_DIST, "duck" }, { P_CHOR, "chor" }, { P_DLY, "dly" }, { P_REV, "rev" },
-    { P_ITYPE, "insert_type" }, { P_IMIX, "insert_mix" },
     { P_ATK, "atk" }, { P_DEC, "dec" }, { P_SUS, "sus" }, { P_REL, "rel" },
-    { P_FATK, "fatk" }, { P_FDEC, "fdec" }, { P_FSUS, "fsus" }, { P_FREL, "frel" }, { P_FAMT, "famt" },
-    { P_ED_FLT, "ed_flt" }, { P_ED_PIT, "ed_pit" },
-    { P_LRATE, "lrate" }, { P_LWAVE, "lwave" }, { P_LFADE, "lfade" }, { P_LD_PIT, "ld_pit" }, { P_LD_FLT, "ld_flt" },
-    { P_AMODE, "amode" }, { P_ARATE, "arate" }, { P_AOCT, "aoct" }, { P_AGATE, "agate" },
-    { P_VOICE, "voice" }, { P_GLIDE, "glide" }, { P_ROOT, "root" }, { P_SCALE, "scale" },
-    { P_TRANS, "trans" }, { P_CHRD, "chrd" }, { P_VOIC, "voic" },
+    { P_FAMT, "famt" }, { P_ED_FLT, "ed_flt" },
+    { P_LRATE, "lrate" }, { P_LWAVE, "lwave" }, { P_LD_PIT, "ld_pit" }, { P_LD_FLT, "ld_flt" },
 };
 static const char *const LV_MUTE_CHOICES[2] = { "OFF", "ON" };
 static const char *const LV_CLICK_CHOICES[3] = { "OFF", "REC", "ON" };
 static const char *const LV_CIN_CHOICES[3] = { "OFF", "1 BAR", "2 BAR" };
-static const char *const LV_MIX_CHOICES[5] = { "T1", "T2", "T3", "T4", "DRM" };
+static const char *const LV_MIX_CHOICES[8] = { "T1", "T2", "T3", "T4", "T5", "T6", "T7", "DRM" };
 
 static void lv_daw_init(void)
 {
@@ -195,7 +196,7 @@ static void lv_daw_init(void)
         lv_add_global_param(G_ROUTE, "midi_route", "GLOBAL", "SYS");
         lv_add_global_param(G_CLOCK, "clock", "GLOBAL", "SYS");
         lv_mk_id(pid, "mix_", -1, "select"); lv_mk_name(name, 0, -1, "SELECT");
-        lv_add_param(PM_MIXSEL, 0, 0, pid, name, 1.0f, 5.0f, 1.0f, "", 5, LV_MIX_CHOICES, group);
+        lv_add_param(PM_MIXSEL, 0, 0, pid, name, 1.0f, (float)NTRK, 1.0f, "", NTRK, LV_MIX_CHOICES, group);
         /* FX > SIDECHAIN (song.sc[0..3]) */
         lv_mk_group(group, "FX", "SIDECHAIN");
         {
@@ -209,18 +210,42 @@ static void lv_daw_init(void)
                              d->unit ? d->unit : "", steps, d->names, group);
             }
         }
+        /* Patch macros 1..8 and live FX performance macros (values only; assignments edit on the PATCH/PERF pages) */
+        lv_mk_group(group, "GLOBAL", "MACROS");
+        for (uint32_t m = 0; m < NMACROS; m++) {
+            lv_mk_id(pid, "macro_", (int)m + 1, "");
+            lv_mk_name(name, "MACRO ", (int)m + 1, 0);
+            lv_add_param(PM_MACRO, 0, (uint8_t)m, pid, name, 0.0f, 127.0f, 64.0f, "", 0, 0, group);
+        }
+        lv_mk_group(group, "FX", "LIVE FX");
+        {
+            static const struct { const char *id, *nm; float mn, mx, df; } PF[4] = {
+                { "perf_filter", "FILTER", -100.0f, 100.0f, 0.0f },
+                { "perf_crush",  "CRUSH",     0.0f, 100.0f, 0.0f },
+                { "perf_throw",  "THROW",     0.0f, 100.0f, 0.0f },
+                { "perf_depth",  "DEPTH",     0.0f, 100.0f, 100.0f },
+            };
+            for (uint32_t i = 0; i < 4u; i++) {
+                lv_mk_id(pid, "g_", -1, PF[i].id);
+                lv_mk_name(name, 0, -1, PF[i].nm);
+                lv_add_param(PM_PFK, 0, (uint8_t)i, pid, name, PF[i].mn, PF[i].mx, PF[i].df,
+                             i ? "%" : "", 0, 0, group);
+            }
+        }
     }
     vibe_params(lv_param_list, lv_nparam);
     vibe_param_groups(lv_pgroup_ptrs);
     vibe_editor_cards(lv_editor_cards, (int)(sizeof lv_editor_cards / sizeof lv_editor_cards[0]));
     vibe_editor_accent(0xFF6A1A);
+    /* SDK Editor allows at most 8 tab colours: the eight track tabs (FX and GLOBAL keep the default) */
     vibe_editor_tab_color("T1", 0x60B0FF);
     vibe_editor_tab_color("T2", 0xFF9628);
     vibe_editor_tab_color("T3", 0x6EDC96);
     vibe_editor_tab_color("T4", 0xFF6096);
+    vibe_editor_tab_color("T5", 0xB38CFF);
+    vibe_editor_tab_color("T6", 0x52D6E8);
+    vibe_editor_tab_color("T7", 0xA8E05F);
     vibe_editor_tab_color("DRM", 0xF5C93F);
-    vibe_editor_tab_color("FX", 0x3FA9F5);
-    vibe_editor_tab_color("GLOBAL", 0xFF6A1A);
 }
 
 static float lv_param_local(int i)
@@ -242,6 +267,8 @@ static float lv_param_local(int i)
     case PM_MIXSOLO: return (lv_solo_mask >> m->trk) & 1u ? 1.0f : 0.0f;
     case PM_MIXARM: return (lv_arm_mask >> m->trk) & 1u ? 1.0f : 0.0f;
     case PM_MIXSEL: return (float)(song.sel + 1u);
+    case PM_MACRO: return (float)loom_macros[m->id % NMACROS].val;
+    case PM_PFK: return (float)lv_perf_k_get((int)(m->id & 3u));
     default: return 0.0f;
     }
 }
@@ -297,6 +324,13 @@ static void lv_param_set_local(int i, float v)
         break;
     case PM_MIXSEL:
         song.sel = (uint8_t)lv_clamp(lv_round(v) - 1, 0, NTRK - 1);
+        break;
+    case PM_MACRO: {
+        int mi = (int)(m->id % NMACROS);
+        loom_macros[mi].val = (uint8_t)lv_clamp(lv_round(v), 0, 127);
+        break; }
+    case PM_PFK:
+        lv_perf_k_set((int)(m->id & 3u), lv_round(v));
         break;
     default: break;
     }

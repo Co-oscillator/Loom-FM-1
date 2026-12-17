@@ -22,12 +22,12 @@ enum {
     MS_N
 };
 
-#define NMACROS 4u
+#define NMACROS 8u
 #define NMACRO_DESTS 3u
 
 /* Macro destination:
- * trk:  0: T1, 1: T2, 2: T3, 3: T4, 4: DRM
- * dest: 0: OFF, 1: PITCH, 2: CUT, 3: AMP, 4: PAN, 5: DLY, 6: REV, 7..14: E0..E7 (or LN0..LN7)
+ * trk:  0..6: T1..T7, 7: DRM (NPART)
+ * dest: 0: OFF, 1: PITCH, 2: CUT, 3: AMP, 4: PAN, 5: DLY, 6: REV, 7..14: E0..E7 (or LN0..LN7 on DRM)
  * amt:  -64 .. +63 (-100% .. +100%)
  */
 typedef struct {

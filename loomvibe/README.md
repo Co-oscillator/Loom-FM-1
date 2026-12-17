@@ -1,8 +1,8 @@
 # LoomVibe – Loom on the VIBE FM SDK
 
-**LoomVibe** (this repository, a fork of Co-oscillator/Loom FM-1) adapts the Loom FM-1 groovebox to the [VIBE FM SDK](https://github.com/Vibe-FM-SDK/vibe-fm-sdk) (SDK 31, protocol 7). One `.wasm` runs in the VIBE emulator / Playground, in VIBE FM VST, and natively on the VIBE hardware family. It keeps Loom's 5-track sound engine (all 14 engines, 8 shared voices, 5-track FX/insert chain, arpeggiator, chord progression, 64-step sequencer, scale keyboard, sidechain ducking) and gives it a 480 × 320 touch-friendly VIBE instrument face built for the house layout.
+**LoomVibe** (this repository, a fork of Co-oscillator/Loom FM-1) adapts the Loom groovebox to the [VIBE FM SDK](https://github.com/Vibe-FM-SDK/vibe-fm-sdk) (SDK 31, protocol 7). One `.wasm` runs in the VIBE emulator / Playground, in VIBE FM VST, and natively on the VIBE hardware family. **Version 1.4** expands it to **8 tracks** (7 melodic tracks sharing 16 voices + the dedicated 8-lane DRM track), an **8-macro PATCH bay** (3 destinations per macro, knob/LFO/ENV/VEL/KEY/RAND/MIDI sources) and the full **LIVE FX** performance layer (repeat, reverse, LPF/HPF, tape stop, freeze, octave up/down, flanger, phaser, reverb/echo throws, live track mutes and four live macro knobs), on top of Loom's 14 engines, FX/insert chain, arpeggiator, chord progression, 64-step sequencer, scale keyboard and sidechain ducking — in a 480 × 320 touch-friendly VIBE instrument face.
 
-> Future hardware target: a halfway point between the FM-1 and a LoomPi-style touchscreen / MIDI-controller box. The firmware is fully playable on the **VIBE FM base** (25 keys, 16 pads, encoders 1–4 / A / B / DATA, F1–F6, K1–K6, transport, 480 × 320 display + touch). Extra encoders, faders, pads and encoder pushes are supported as shortcuts (SDK 19/20).
+> Future hardware target: the VIBE hardware is a Raspberry Pi-class device (quad-core Cortex-A53, 1 GB RAM, 480 × 320 touch screen, 25 keys, 16 pads, encoders 1–4 / A / B / DATA, F1–F6, K1–K6, transport); LoomVibe is fully playable on the **VIBE FM base** and supports extra encoders, faders, pads and encoder pushes as shortcuts (SDK 19/20).
 
 ---
 
@@ -10,19 +10,20 @@
 
 | Area | What works |
 |---|---|
-| Sound | Loom's own `engines.c` / `voice.c` / `fx.c`: SUBTRACT (ANALOG), FM6, PHASE, LOFI, WAVETABLE, SAMPLE, SLICE, SCRUB, GRAIN, VOICE, WHEEL, PHYS, NOISE, DRUM. 8-voice shared budget, 4 melodic tracks + dedicated DRUM track |
-| Mix / FX | Per-track LEVEL/PAN/REV/DLY (and DUCK), INSERT with A/B/C/MIX, SLICER, and global tape echo, reverb (ROOM/SPRING/HALL), chorus, sidechain ducker |
-| Sound shaping | Amp envelope, FILTER envelope + depth, LFO / LFO destinations / LFO 2 (sync, trigger, polarity), ARP (mode/rate/oct/gate/swing/probability/hold/weirdness), scale keyboard, chord keys and chord-progression controls |
+| Sound | Loom's own `engines.c` / `voice.c` / `fx.c`: SUBTRACT (ANALOG), FM6, PHASE, LOFI, WAVETABLE, SAMPLE, SLICE, SCRUB, GRAIN, VOICE, WHEEL, PHYS, NOISE, DRUM. **7 melodic tracks** (16-voice shared budget) + dedicated **DRM** track (8 lanes) |
+| Patch / Live FX | **PATCH**: 8 assignable macros, 3 destinations each (track + target + bipolar amount), sources OFF/KNOB/LFO/ENV/VEL/KEY/RAND/MODW/AT/EXPR/S&H/SLEW, value 0–127. **LIVE FX** (latched): RPT 1/8·1/16·1/32, REVERSE, LPF, HPF, TAPE STOP, FREEZE, OCT+/OCT−, FLANGER, PHASER, REV THROW, ECHO THROW, live track mutes, plus live macros FILTER/CRUSH/THROW/DEPTH |
+| Mix / FX | Per-track SEND (DUCK/CHO/DLY/REV), INSERT (12 types incl. drives, CRUSH, PHASR, FLANG, CHOR, WOBBLE, OCTAVER, OVERDRIVE, PANNER) with A/B/C/MIX, SLICER, global tape echo, reverb (ROOM/SPRING/HALL/SPACE), chorus, sidechain ducker |
+| Sound shaping | Amp envelope, FILTER envelope + depth, ENV SYNC (tempo-synced envelope times), LFO / LFO destinations / LFO 2 (sync, trigger, polarity), VOICE (mode/glide/glide mode/priority) and OUTPUT (allocation/detune/spread, ANALOG filter LP/BP/HP), ARP (mode/rate/oct/gate/swing/probability/hold/weirdness), scale keyboard, chord keys and chord-progression controls |
 | Sequencer | 64-step patterns per track, 4×16 melodic grid, 8-lane drum grid, step NOTE/VEL/CHANCE/RATCH/NUDGE, LEN/DIV/SWING/GATE, factory pattern list (13), live REC arming, transport |
-| Mixer | 5-track mixer view with meters, mute, solo; mixer parameters exposed in the SDK 11 convention (`mix_1_level` … `mix_select`) |
+| Mixer | **8-track** mixer view (T1–T7 + DRM) with level bars, meters, mute, solo; mixer parameters exposed in the SDK 11 convention (`mix_1_level` … `mix_8_arm`, `mix_select`) |
 | Play surface | 25 keys (sdk note events), 16 pads (notes on play pages, step grid on SEQ, mute/solo on MIX), transport, OCT −/+ via the SDK |
-| Touch | Tabs, sub-page chips, track letters in header, step cells, drum lanes, pattern list rows, mixer rows/mute/solo; house-layout cards are draggable through the host's knob columns; soft keys use the host strip |
+| Touch | Header title opens the 8-section nav modal (SOUND ENV LFO ARP FX SEQ PATCH PERF + sub-pages), track letters, PATCH rows/source/track/destination chips, LIVE FX/mute/reset buttons, step cells, drum lanes, pattern list rows, mixer rows/mute/solo; house-layout cards are draggable through the host's knob columns; soft keys use the host strip |
 | Remote / FOCUS | `vf_mode(VF_ON_HOLD)`, `vf_clicks(1)`, FOCUS frame over tabs/tracks/chips/cards/soft keys; `vibe_led_ring` for encoders 1–4 every frame; Link page/encoder text |
-| DAW | 255 parameters grouped under T1–T4/DRM + GLOBAL cards, including SDK 11 mixer parameters; `VIBE_EV_PARAM` and `vibe_param_set` stay in sync |
+| DAW | **253 parameters**: 8 tracks × 27 (5 mixer + 14 core sound/FX + 8 engine `e0`–`e7`), 25 global/FX/sidechain, 8 PATCH macro values, 4 LIVE FX macros; 9 Editor cards, 8 track tab colours; `VIBE_EV_PARAM` and `vibe_param_set` stay in sync |
 | Storage | `loomvibe.sav` via `vibe_store_*`: F5 SAVE, SHIFT+F5 LOAD, `VIBE_EV_SAVE`, auto-loaded on boot |
 | MIDI | `vibe_notes(VIBE_NOTES)` for keys/MIDI/DAW notes; MIDI channel routing (G_ROUTE), chords, arp, pedal, CC map, bend, aftertouch, MIDI out through Loom's note paths |
 
-A fresh boot loads Loom's starting sounds with matching factory patterns (ACID, PAD, MELODY, KEYS, BEAT) so pressing **PLAY** makes a groove immediately; keys and pads play at once too.
+A fresh boot loads Loom's starting sounds with matching factory patterns (ACID, PAD, MELODY, KEYS, BELL, PAD, KEYS, BEAT across T1–T7 + DRM; defaults include ANALOG, FM6, PHASE, LOFI, WAVETABLE, SAMPLE and WHEEL) so pressing **PLAY** makes a groove immediately; keys and pads play at once too.
 
 ---
 
@@ -55,10 +56,10 @@ node tools/wasmtest.mjs build/loomvibe.wasm script.json out/
 
 Verified during the port:
 
-- `vibe-check`: **PASSED** (format, imports, shared memory, two flows, HOME, touch tabs, knob rings, button events, 60 s fuzz with no crash/NaN, real-time rules, storage restart, MIDI out, 6 Editor cards/tabs, icon).
+- `vibe-check`: **PASSED** (format, imports, shared memory, two flows, HOME, touch tabs, knob rings, button events, 60 s fuzz with no crash/NaN, real-time rules, storage restart, MIDI out, 9 Editor cards / 8 tab colours, icon).
 - Audio tested at 44.1 kHz, 48 kHz and 96 kHz (resampler around the native 44.1 kHz engine), variable host block sizes supported by design.
-- All 12 melodic engines play after live engine switching; DRUM track plays its kit through the drum grid/pads/MIDI.
-- Storage save/load round-trips across process restarts.
+- All 13 melodic engines play after live engine switching; DRUM track plays its kit through the drum grid/pads/MIDI; 8 tracks play together with low CPU (Node/V8 mean ~0.5 % of a 128-frame block; hardware runs WAMR AOT at ~1.1–1.2× native).
+- PATCH macros verified to change the rendered audio (T1 CUT macro test); LIVE FX toggles and track mutes verified to change the rendered audio; state save/load persists the 8 tracks and macros across restarts; v2/v3 5-track saves migrate automatically (old DRM moves to D, T5–T7 get defaults).
 - MIDI notes (all channels/routing), CC cutoff map, keys and pads checked.
 
 ---
@@ -66,16 +67,16 @@ Verified during the port:
 ## Controls
 
 ### Header and navigation modal
-- **Header title chip** (top left, e.g. `SOUND ▾`): tap it to open the navigation popup. The popup has two rows — **SOUND · ENV · LFO · ARP · FX · SEQ** and the current section's sub-pages. Tap a section, then a sub-page; tap outside to dismiss.
+- **Header title chip** (top left, e.g. `SOUND ▾`): tap it to open the navigation popup. The popup has two rows — **SOUND · ENV · LFO · ARP · FX · SEQ · PATCH · PERF** and the current section's sub-pages. Tap a section, then a sub-page; tap outside to dismiss. PATCH and PERF have no dedicated K key; open the title menu (touch or FOCUS).
 - **K1–K6** still change section directly: **K1 SOUND · K2 ENV · K3 LFO · K4 ARP · K5 FX · K6 SEQ**. Pressing the open section's key again cycles its sub-pages. Each press flashes the same two-row popup for **500 ms**, then it vanishes — no permanent strips, so the creative/visual cell gets the space.
-- **Header track letters `1 2 3 4 D`** select the track; tap them or use **A** (SEQ: A chooses the step).
+- **Header track letters `1 2 3 4 5 6 7 D`** select the track; tap them or use **A** (SEQ: A chooses the step).
 - **`Pxx`** is the selected factory pattern candidate; tap it to open the pattern list.
-- The creative/visual cell is now **460 × 182 px** (y 36–218); the four value cards are compact (**56 px** high, y 224–280) with the label, value + unit and bar on one card.
+- The creative/visual cell is **460 × 182 px** (y 36–218); the four value cards are compact (**56 px** high, y 224–280) with the label, value + unit and bar on one card.
 
 ### Soft keys (F1–F6 / bottom strip)
 | Soft key | Action |
 |---|---|
-| **F1 MIX** | Open/close the 5-track mixer view |
+| **F1 MIX** | Open/close the 8-track mixer view |
 | **F2 PAT** | Open/close the factory pattern list (A/DATA scroll, ENTER/tap-again loads) |
 | **F3 PREV / F4 NEXT** | Previous/next sound preset of the selected track; **SHIFT** = previous/next engine |
 | **F5 SAVE / SHIFT+F5 LOAD** | Save/load full state (`loomvibe.sav`) |
@@ -93,21 +94,23 @@ Verified during the port:
 - **FOCUS**: hold ENTER or DATA pushed for 0.6 s; DATA walks tabs, tracks, chips, cards and soft keys; ENTER presses/edits; RETURN or holding again leaves FOCUS.
 
 ### Pages
-- **PERFORM (start)**: track/engine/preset, mini 32-step view, keys range, engine HOME knobs (CUT/RES/ATK/REL on SUBTRACT etc.). RETURN always comes here.
-- **SOUND**: 2 engine pages (E1–E4, E5–E8) with engine bars; F3/F4 presets, SHIFT+F3/F4 engines.
-- **ENV**: AMP ENV, FLT ENV, ENV MOD (filter env depth and env→filter/pitch/shape).
+- **PERFORM (start)**: track/engine/preset, 64-step overview, keys range, engine HOME knobs (CUT/RES/ATK/REL on SUBTRACT etc.). RETURN always comes here.
+- **SOUND**: **EDIT 1 / EDIT 2** (engine E0–E3, E4–E7 with bars), **VOICE** (mode/glide/glide mode/priority), **OUTPUT** (allocation/detune/spread, TYPE = ANALOG filter LP/BP/HP); F3/F4 presets, SHIFT+F3/F4 engines.
+- **ENV**: AMP ENV, FLT ENV, ENV MOD (filter env depth and env→filter/pitch/shape), **SYNC** (ENV SYNC on/off: ATK/DEC/REL follow tempo as note values).
+- **PATCH** (title menu): 8 macro pages **MACRO 1–8**; each has 3 destination rows (`P1–P3`, each track `T1–T7`/`DRM` → destination + amount) and a source. Encoders: **K1 VAL** (0–127), **K2 TRACK**, **K3 DEST** (OFF/PITCH/CUT/AMP/PAN/DLY/REV/E1–E8 or DRM lanes), **K4 AMT** (−100…+100 %). Tap a row to select, tap **SRC** to cycle OFF/KNOB/LFO/ENV/VEL/KEY/RAND/MODW/AT/EXPR/S&H/SLEW, or tap the row's TRACK/DEST field to cycle it; FOCUS exposes the same. Macros are saved in `loomvibe.sav`; macro values are DAW parameters (`macro_1`…`macro_8`).
+- **LIVE FX** (title menu, PERF): the FM-1 performance FX layer, latched. Tap **RPT 1/8 · 1/16 · 1/32 · REVERSE · LPF · HPF · TAPE · FREEZE · OCT + · OCT − · FLANGE · PHASER · REV THR · ECHO THR** to toggle; tap track blocks **1–7/D** to mute live; **FX OFF** clears all latched effects/mutes. Encoders/cards are live FX macros **FILTER** (−100…+100), **CRUSH**, **THROW**, **DEPTH**. FX/mute state and macros are performance-only (not saved); buffered effects (repeat/reverse/tape/freeze/octave) are available at the current tempo where they fit (dim when not).
 - **LFO**: LFO (rate/wave/phase/fade with waveform), DEST (pitch/filter/shape/amp), LFO 2 (sync/trigger/polarity/phase).
 - **ARP**: ARP (mode/rate/oct/gate), ARP 2 (swing/prob/hold/weirdness), SCALE (root/scale/quantize/transpose), CHORD (chord keys/voicing/progression mood/complexity).
 - **FX** (FM-1 FX family order): **FX** (per-track DUCK/CHO/DLY/REV sends), **SLICER** (type/pattern/rate/depth), **INSERT** (type/A/B/C), **INS 2** (dry/wet mix), **TAPE** (global tape delay TIME/FDBK/TAPE/CROSS with FM-1 bouncing dots/trampoline lines), **REVERB** (global TYPE/SIZE/DAMP/TONE with FM-1 cave, cave roof size, stalactite damping, SPACE crystals and type badge), **CHORUS** (global CRT/CDP/TONE/VOIC with FM-1 singing face(s), stacked voices and animated sine wave), **SIDE** (global sidechain REL/ATK/FX/SRC). Global no longer holds the send FX parameters.
 - **SEQ**: **GRID** shows all 64 steps (4×16) for melodic tracks or an 8-lane × 16-step drum grid for DRUM; encoders edit the cursor step (NOTE/VEL/CHANCE/RATCH; DRUM: VEL/CHANCE/RATCH/NUDGE). Tap cells to toggle, white frame = cursor. **TRACK** edits LEN/DIV/SWING/GATE. Pads on SEQ toggle steps in the current 16-step bank.
-- **MIX** (F1): 5 track rows with level bars, meters, M/S buttons; tap row to select, M mute, S solo; pads 1–5 mute, 6–10 solo; encoders = selected track LVL/PAN/REV/DLY.
+- **MIX** (F1): 8 track rows (T1–T7 + DRM) with level bars, meters, M/S buttons; tap row to select, M mute, S solo; pads 1–8 mute tracks 1–7/D, pads 9–16 solo; encoders = selected track LVL/PAN/REV/DLY.
 - **GLOBAL** (F6): TEMPO (BPM/SWING/MASTER/TUNE) and SYS (click/count-in/MIDI route/clock). The send-effect parameters moved to the FX key.
 - **PATTERNS** (F2): 13 factory patterns; tap row to select, tap again or ENTER to load.
 
 ### Keys, pads, future hardware extras
 - **25 keys**: play the selected track (with scale/chord/arp/recording as configured on that track). On DRUM, keys map to the 8 drum lanes. OCT −/+ stay host-managed (`vibe_notes(VIBE_NOTES)`); the key range is shown on PERFORM.
-- **Pads**: **chord pads** on PERFORM/sound pages for melodic tracks — pads 1–8 play the selected track's Loom chord-progression chords 1–8 directly; pads 9–16 strum the same 8 chords (~18 ms per note). They follow `ARP > CHORD` (CHRD/VOIC/CMOOD/CCMPX) and `ARP > SCALE` (ROOT/SCALE), and a fresh track defaults to C major triads. `SHIFT + pad` plays a single note (the old note-pad behavior). On DRUM pads play the 8 drum lanes; on SEQ pads toggle steps; on MIX pads mute/solo. On a bigger device grid (SDK 20) pads 16+ toggle steps directly on SEQ and are lit.
-- **Faders (VIBE_EV_FADER)** 0–4 set track levels 1–5.
+- **Pads**: **chord pads** on PERFORM/sound pages for melodic tracks — pads 1–8 play the selected track's Loom chord-progression chords 1–8 directly; pads 9–16 strum the same 8 chords (~18 ms per note). They follow `ARP > CHORD` (CHRD/VOIC/CMOOD/CCMPX) and `ARP > SCALE` (ROOT/SCALE), and a fresh track defaults to C major triads. `SHIFT + pad` plays a single note (the old note-pad behavior). On DRUM pads play the 8 drum lanes; on SEQ pads toggle steps; on MIX pads mute (1–8) / solo (9–16). On a bigger device grid (SDK 20) pads 16+ toggle steps directly on SEQ and are lit.
+- **Faders (VIBE_EV_FADER)** 0–7 set track levels 1–8.
 - **Extra encoders** `VE_X1`…`X4` shortcut page encoders 1–4.
 - **MIDI**: notes and CCs obey Loom's routing (`GLOBAL → SYS → ROUT`), chord/scale/arp/recording, standard CC map (5/7/10/71/72–75/91/93/94), sustain, bend, aftertouch; generated notes go out over MIDI (`vibe_midi_send_at`). Pedal switch = sustain on selected channel.
 
@@ -118,8 +121,9 @@ Verified during the port:
 - **Engine transport (`lv_core.h`)**: Loom's engine runs unchanged at its native 44.1 kHz, 32-sample control blocks (`CTL`), with the generated wavetables/sample sets copied into `engine/`. `vibe_on_audio` renders internal blocks and linearly resamples to the host rate (`44100 / sr` phase accumulator), so 44.1/48/96 kHz and arbitrary `frames` (1…256) work without changing the sound engine.
 - **Two flows**: `VIBE_PARALLEL_AUDIO` is set. The control flow (events/draw) pushes notes, MIDI messages, transport commands and panics through a single-writer/single-reader ring (`lv_q`, release/acquire around the counter). Direct notes are owned in a small table in the audio flow; MIDI channel input goes through Loom's own `midi_event`/`midi_channel` path. Parameter edits are scalar writes to Loom's `p[]`/`song.g[]`; structural changes (preset/engine/pattern) queue a track panic so `engine_block` fades old voices before switching. UI reads `song.playing`, peaks and step indices as single-writer values from the audio flow.
 - **Audio output**: Loom's `mix_block` (Q15) + Loom's metronome click (`click_render`) → float clamped to ±1. Master level maps `GLOBAL → TEMPO → MASTER` 0–100 % onto `song.master_q12`.
-- **DAW parameters (`lv_daw.h`)**: table built at init from Loom's own descriptors (`TP`/`GP`/engine `edit[]`) with permanent ids like `mix_1_level`, `t1_atk`, `t1_chrd` (engine parameters are `t1_e0`…`t1_e7`). `lv_daw_sync_all()` reconciles local Loom state with the host's `vibe_param_*` values after events and in draw; `VIBE_EV_PARAM` writes back through the same clamp/descriptor logic.
-- **State file (`loomvibe.sav`)**: versioned fixed struct with globals, solo/arm masks, click settings, per-track params, engine/preset selection, arp pattern and 64 steps (~4.8 KB). No pointers/floats in the file.
+- **DAW parameters (`lv_daw.h`)**: table built at init from Loom's own descriptors (`TP`/`GP`/engine `edit[]`) with stable ids like `mix_1_level`…`mix_8_arm`, `mix_select`, `t1_duck`…`t7_ld_flt`, `drm_8_e0`…, `macro_1`…`macro_8`, `g_perf_filter`/`crush`/`throw`/`depth`, global FX/SC. It is **253 parameters** (8 tracks × 27 + 25 global + 8 macro values + 4 live FX macros); 1.4 re-curated the per-track map to fit the SDK's 256-parameter ceiling, keeping 5 mixer + 14 core sound/FX + 8 engine controls per track (the full parameter set remains on the device pages). `lv_daw_sync_all()` reconciles local Loom state with the host's `vibe_param_*` values after events and in draw; `VIBE_EV_PARAM` writes back through the same clamp/descriptor logic.
+- **State file (`loomvibe.sav`)**: versioned fixed struct (v4, ~7.8 KB) with globals, solo/arm masks, click settings, 8 tracks' params, engine/preset selection, arp pattern and 64 steps, plus the 8 PATCH macros. No pointers/floats in the file. v2/v3 (5-track) files load and migrate: old T1–T4 stay, old DRM moves to D, T5–T7 start with their defaults and macros reset.
+- **Tracks/voices**: `NPART=7`, `NDRUM_TRK=1`, `NTRK=8`, `NVOICE=16` in `engine/core.h`; the melodic parts share the 16-voice budget while the dedicated DRM track keeps its 8 lanes. All per-track engine state arrays are sized from `NPART`/`NTRK`; sidechain trigger, macro lanes and MIDI routing were updated for the dedicated drum index `NPART` and 8 tracks (`G_ROUTE` CH1-7 maps channels 1–7 to T1–T7, SEL as before; CH5-8/9-12/13-16 map four channels to parts 1–4). Automation/locks remain engine-only and limited to T1–T4 (2-bit track field in the saved motion format).
 - **Display (`lv_ui.h`)**: 480 × 320 RGB565: header y 0–30 (title chip opens manual navigation), creative/visual cell y 36–218 (460 × 182), compact value cards y 224–280 (56 px), host soft-key strip y 282–320. Section/sub-page navigation is a two-row modal overlay shown for 500 ms after K-key presses (or until a choice / outside tap when opened from the header title). All touch hit tests share geometry functions with the drawing code. Every frame calls `vibe_led_ring` for the four encoders and `vibe_link_page/encoder` for the Link remote.
 
 ---
@@ -128,11 +132,11 @@ Verified during the port:
 
 This is a working port, not a byte-for-byte clone of every Loom FM-1 screen/menu. Deliberate scope choices:
 
-- Loom's 240 × 240 UI, menus, quick layers (FX hold layer, GLO layer, EDIT layer, etc.) and SAVE/PROJECT pages are replaced by the VIBE pages above. Performance hold-effects (FX key layer), automation recording/parameter-lock UI, MOD matrix slots, SONG chain and the user preset bank are in the engine but not all exposed on the 480 × 320 face yet.
+- Loom's 240 × 240 UI, menus, quick layers (GLO/EDIT/SCL/SEQ hold layers, etc.), automation recording/parameter-lock UI, SONG chain, user preset bank, FM6 6-operator patch editor and MIDI-learn screen are replaced by the VIBE pages above. The PATCH macros and LIVE FX layer are exposed on the face; automation is not exposed and is restricted to T1–T4 by its 2-bit track field (the extra tracks still play and record notes normally).
 - External user sample slots (Loom flash `USR1–USR3`) are not loaded from VIBE media yet; built-in sample sets (PIANO/FLUTE/SAX) and SLICE's built-in loops work. `engine/hal/fm1_xip.h` returns a safe empty page for the old FM-1 XIP window.
 - DAW transport sync covers tempo + start/stop (with `vibe_transport_ask_*` for Link leaders) but does not chase bar/beat position or loop ranges; MIDI clock input is supported when `GLOBAL → SYS → CLK` is set to USB and clock bytes arrive.
 - No custom Editor HTML page is bundled; the standard Editor is built from the declared cards/groups.
-- Engine parameter ranges in the DAW parameter table use the boot engine's descriptors; the firmware clamps to the current engine's ranges on each change.
+- Engine parameter ranges in the DAW parameter table use the boot engine's descriptors; the firmware clamps to the current engine's ranges on each change. The 1.4 DAW map is re-curated for 8 tracks under the 256-parameter SDK limit (per-track macro/arp/scale/insert fields are on the device pages rather than separate DAW parameters).
 - The `engine/` copy is pinned to this Loom revision; regenerate `felucca_tables.h`, `felucca_samples.h`, `felucca_fm6.h` with Loom's `tools/` if you update the engine, then re-run `vibe-check`.
 
 ---
@@ -155,7 +159,7 @@ Attribution carried over from Loom FM-1 / Felucca: the repository root keeps `LI
 |---|---|
 | `main.c` | SDK entry points (`vibe_on_init`, `vibe_on_event`, `vibe_on_audio`, `vibe_on_draw`), unity build of the engine, audio/resampler loop |
 | `lv_core.h` | engine boot, sound/preset/pattern loading, control→audio ring, direct note ownership, state save/load, internal render |
-| `lv_daw.h` | 255 DAW parameters + SDK 11 mixer convention + Editor cards/groups |
+| `lv_daw.h` | 253 DAW parameters + SDK 11 mixer convention + Editor cards/groups |
 | `lv_ui.h` | pages, renderers, touch, encoders, buttons, FOCUS, LED/link rings |
 | `engine/` | GPL-3.0 Loom sound engine sources + generated tables/samples |
 | `hal/fm1_xip.h` | safe empty XIP page for the VIBE build |

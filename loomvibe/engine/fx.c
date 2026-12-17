@@ -95,7 +95,7 @@ static struct {                          /* HALL's state (in the pool: no .bss) 
 } hl __attribute__((section(".pool")));
 #define rev_side (hl.sd)
 
-/* Sidechain Ducker: keyed to dedicated drum track (trk[4] / ENGI_DRUM).
+/* Sidechain Ducker: keyed to dedicated drum track (trk[NPART] / ENGI_DRUM).
  * DUCK (P_DUCK): per-track ducking depth 0..100% (gain reduction up to -inf).
  * Dedicated drum track is the trigger source and is NEVER ducked.
  * Master Send FX Ducking: ducks Reverb and Tape Delay send returns (song.sc[2]).
@@ -183,8 +183,8 @@ static void sidechain_tick(uint32_t n)
 
 static void track_duck(track_t *t, int32_t *b, uint32_t n)
 {
-    /* Dedicated drum track (trk[4]) is the trigger, never ducked */
-    if (t == &trk[4] || !t->p[P_DUCK] || (!sc_state.prev_env && !sc_state.env))
+    /* Dedicated drum track is the trigger, never ducked */
+    if (t == &trk[NPART] || !t->p[P_DUCK] || (!sc_state.prev_env && !sc_state.env))
         return;
     int32_t d = t->p[P_DUCK];
     int32_t e_start = sc_state.prev_env;
@@ -200,7 +200,7 @@ static void track_duck(track_t *t, int32_t *b, uint32_t n)
 
 static void track_duck_spread(track_t *t, int32_t *b, int32_t *d, uint32_t n)
 {
-    if (t == &trk[4] || !t->p[P_DUCK] || (!sc_state.prev_env && !sc_state.env))
+    if (t == &trk[NPART] || !t->p[P_DUCK] || (!sc_state.prev_env && !sc_state.env))
         return;
     int32_t depth = t->p[P_DUCK];
     int32_t e_start = sc_state.prev_env;

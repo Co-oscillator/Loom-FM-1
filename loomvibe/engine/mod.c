@@ -199,7 +199,7 @@ static __attribute__((noinline)) int mod_begin(track_t *t)
                 if (did == 4) id = P_PAN;
                 else if (did == 5) id = P_DLY;
                 else if (did == 6) id = P_REV;
-                else if (t_idx == 4) id = P_LN0 + (did - 7);
+                else if (t_idx == NPART) id = P_LN0 + (did - 7);
                 else id = P_E0 + (did - 7);
 
                 const param_desc_t *pd = track_desc(t, id);

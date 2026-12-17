@@ -345,8 +345,8 @@ static void drum_render(track_t *t, voice_t *v, int32_t *out, uint32_t n, const 
 /* the GM drum map, the first C (key 7) is the kick (C2, 36) */
 static int32_t drum_keys(const track_t *t, uint32_t k)
 {
-    /* On track 5 (dedicated drum track), the 8 keyboard pads map directly to drum sounds */
-    if ((uint32_t)(t - trk) >= 4u && k < 8u) {
+    /* On the dedicated drum track, the 8 keyboard pads map directly to drum sounds */
+    if ((uint32_t)(t - trk) >= NPART && k < 8u) {
         static const uint8_t DRUM_PAD_NOTES[8] = {36, 38, 39, 42, 46, 49, 45, 37};
         return DRUM_PAD_NOTES[k];
     }
