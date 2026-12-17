@@ -65,11 +65,12 @@ Verified during the port:
 
 ## Controls
 
-### Header and tab row
+### Header and navigation modal
+- **Header title chip** (top left, e.g. `SOUND ▾`): tap it to open the navigation popup. The popup has two rows — **SOUND · ENV · LFO · ARP · FX · SEQ** and the current section's sub-pages. Tap a section, then a sub-page; tap outside to dismiss.
+- **K1–K6** still change section directly: **K1 SOUND · K2 ENV · K3 LFO · K4 ARP · K5 FX · K6 SEQ**. Pressing the open section's key again cycles its sub-pages. Each press flashes the same two-row popup for **500 ms**, then it vanishes — no permanent strips, so the creative/visual cell gets the space.
 - **Header track letters `1 2 3 4 D`** select the track; tap them or use **A** (SEQ: A chooses the step).
 - **`Pxx`** is the selected factory pattern candidate; tap it to open the pattern list.
-- **Tab row (y 41–67)**: **K1 SOUND · K2 ENV · K3 LFO · K4 ARP · K5 FX · K6 SEQ**. Pressing the open tab's key again (or tapping it again) cycles its sub-page chips.
-- **Chips** under the tab row select sub-pages; tap or use FOCUS.
+- The creative/visual cell is now **460 × 182 px** (y 36–218); the four value cards are compact (**56 px** high, y 224–280) with the label, value + unit and bar on one card.
 
 ### Soft keys (F1–F6 / bottom strip)
 | Soft key | Action |
@@ -119,7 +120,7 @@ Verified during the port:
 - **Audio output**: Loom's `mix_block` (Q15) + Loom's metronome click (`click_render`) → float clamped to ±1. Master level maps `GLOBAL → TEMPO → MASTER` 0–100 % onto `song.master_q12`.
 - **DAW parameters (`lv_daw.h`)**: table built at init from Loom's own descriptors (`TP`/`GP`/engine `edit[]`) with permanent ids like `mix_1_level`, `t1_atk`, `t1_chrd` (engine parameters are `t1_e0`…`t1_e7`). `lv_daw_sync_all()` reconciles local Loom state with the host's `vibe_param_*` values after events and in draw; `VIBE_EV_PARAM` writes back through the same clamp/descriptor logic.
 - **State file (`loomvibe.sav`)**: versioned fixed struct with globals, solo/arm masks, click settings, per-track params, engine/preset selection, arp pattern and 64 steps (~4.8 KB). No pointers/floats in the file.
-- **Display (`lv_ui.h`)**: 480 × 320 RGB565, house layout: header y 0–34, tab row y 41–67, chips y 71–95, visual y 100–190, value cards y 198–280, host soft-key strip y 282–320. All touch hit tests share geometry functions with the drawing code. Every frame calls `vibe_led_ring` for the four encoders and `vibe_link_page/encoder` for the Link remote.
+- **Display (`lv_ui.h`)**: 480 × 320 RGB565: header y 0–30 (title chip opens manual navigation), creative/visual cell y 36–218 (460 × 182), compact value cards y 224–280 (56 px), host soft-key strip y 282–320. Section/sub-page navigation is a two-row modal overlay shown for 500 ms after K-key presses (or until a choice / outside tap when opened from the header title). All touch hit tests share geometry functions with the drawing code. Every frame calls `vibe_led_ring` for the four encoders and `vibe_link_page/encoder` for the Link remote.
 
 ---
 
