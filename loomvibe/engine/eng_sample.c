@@ -167,45 +167,190 @@ static inline int32_t sample_next(const smp_zone_t *z, voice_t *v, int loop)
 
 #define SMP_RB 64u
 #define SMP_GRID 128u
+#define SMP_SCACHE 512u
+#define SMP_UI_SLICES 16u
+
 typedef struct {
     uint32_t grid[SMP_GRID];
-    uint32_t grid_zone;
+    uint32_t grid_zone;          /* zone + 1 (0 = empty): the zone the grid was built for */
     uint32_t r_ws[NVOICE];
     int16_t rbuf[NVOICE][SMP_RB];
+    /* unified sampler SCRUB mode: heavy platter physics + sliding PCM window */
+    int64_t spos, starget, ssmoothed;   /* Q16 source sample positions */
+    int32_t svel;                /* Q16 source samples / output sample */
+    int32_t sprev_step;
+    int32_t slp;
+    int16_t slast_ui;
+    uint16_t stouch;
+    uint32_t scache_start, scache_count;
+    int16_t scache[SMP_SCACHE];
+    uint8_t ssrc, sinit, sauto_gate, srsv;
 } smp_part_t;
 
+/* Unified SAMPLER UI state per melodic part (sample waveform editor + scrub position). The audio flow
+ * reads nsl/cut/scrub continuously; the control flow writes one field at a time (as with the other UI
+ * parameters). Persisted in loomvibe.sav v5. */
+typedef struct {
+    uint16_t cut[SMP_UI_SLICES + 1];   /* Q16 normalized slice boundaries, cut[0]=0, cut[nsl]=65535 */
+    uint16_t view;                     /* Q16 start of the visible waveform window */
+    uint16_t zoom;                     /* Q4: 16 = 1x .. 256 = 16x */
+    uint8_t nsl;                       /* 1..16 slices */
+    uint8_t scrub;                     /* 0..100 scrub position inside trim */
+    uint8_t scrub_hold;                /* control flow sets blocks of scrub interaction; audio decays it */
+    uint8_t rsv;
+} smp_ui_t;
+static smp_ui_t smp_ui[NPART];
+static void smp_ui_reset(smp_ui_t *u)
+{
+    uint32_t n = 8u, i;
+    u->nsl = (uint8_t)n;
+    u->zoom = 16u;
+    u->view = 0;
+    u->scrub = 0;
+    u->scrub_hold = 0;
+    u->rsv = 0;
+    for (i = 0; i <= SMP_UI_SLICES; i++) u->cut[i] = (uint16_t)(i == 0 ? 0 : i >= n ? 65535u : (uint32_t)i * 65535u / n);
+}
+static void smp_ui_init_all(void)
+{
+    for (uint32_t p = 0; p < NPART; p++) smp_ui_reset(&smp_ui[p]);
+}
+static void smp_ui_sanitize(smp_ui_t *u)
+{
+    if (u->nsl < 1u || u->nsl > SMP_UI_SLICES) { smp_ui_reset(u); return; }
+    uint32_t n = u->nsl, i;
+    int bad = u->cut[0] != 0u || u->cut[n] != 65535u;
+    for (i = 1; i < n; i++) if (u->cut[i] <= u->cut[i - 1u] || u->cut[i] >= 65535u) bad = 1;
+    if (bad) {
+        for (i = 0; i <= SMP_UI_SLICES; i++)
+            u->cut[i] = (uint16_t)(i == 0 ? 0 : i >= n ? 65535u : (uint32_t)i * 65535u / n);
+    }
+    if (u->zoom < 16u) u->zoom = 16u;
+    if (u->zoom > 256u) u->zoom = 256u;
+    uint32_t span = (65535u * 16u) / u->zoom;
+    if (span < 4095u) span = 4095u;
+    if (u->view > 65535u - span) u->view = (uint16_t)(65535u - span);
+    if (u->scrub > 100u) u->scrub = 100u;
+    u->scrub_hold = 0;
+    u->rsv = 0;
+}
+
+enum { SMP_ONE = 0, SMP_SUS, SMP_LOOP, SMP_REV, SMP_PING, SMP_CHOPS, SMP_ONECHOP, SMP_LOOPCHOP, SMP_SCRUB, SMP_NMODE };
 ENG_MEM_FITS("SAMPLE", sizeof(smp_part_t));
 
+static inline uint32_t smp_trk_index(const track_t *t)
+{
+    uint32_t p = (uint32_t)(t - trk);
+    return p < NPART ? p : 0u;
+}
 static inline smp_part_t *smp_part_of(const track_t *t)
 {
     uint32_t p = (uint32_t)(t - trk);
     return p < NPART ? (smp_part_t *)ENG_MEM(p) : 0;
 }
+static inline uint32_t smp_mode_of(const int16_t *p)
+{
+    int32_t m = p[P_E1];
+    if (m < 0) m = 0;
+    if (m >= SMP_NMODE) m = SMP_NMODE - 1;
+    return (uint32_t)m;
+}
+static inline int smp_is_chop(uint32_t mode) { return mode >= SMP_CHOPS && mode <= SMP_LOOPCHOP; }
 
+/* ---- IMA ADPCM helpers, sliding PCM cache and arbitrary-position decoder state ---- */
+static inline int32_t smp_ima_step(uint32_t code, int32_t *pred, int32_t *idx)
+{
+    int32_t step = IMA_STEP[(uint32_t)*idx <= 88u ? (uint32_t)*idx : 88u], vd = step >> 3;
+    if (code & 4u) vd += step;
+    if (code & 2u) vd += step >> 1;
+    if (code & 1u) vd += step >> 2;
+    *pred = clamp(*pred + ((code & 8u) ? -vd : vd), -32768, 32767);
+    *idx = clamp(*idx + IMA_IDX[code & 7u], 0, 88);
+    return *pred;
+}
+static inline int32_t smp_decode_at(const smp_zone_t *z, uint32_t pos, int32_t *pred, int32_t *idx)
+{
+    uint32_t b = SMP_DATA[z->off + (pos >> 1)];
+    uint32_t code = (pos & 1u) ? (b >> 4) : (b & 15u);
+    return smp_ima_step(code, pred, idx);
+}
 static void smp_ensure_grid(smp_part_t *sp, const smp_zone_t *z, uint32_t zi)
 {
-    if (sp->grid_zone == zi && sp->grid[0] != 0xFFFFFFFFu)
-        return;
-    sp->grid_zone = zi;
-    if (!z || !z->n)
-        return;
+    if (!sp) return;
+    if (sp->grid_zone == zi + 1u) return;
+    sp->grid_zone = zi + 1u;
+    if (!z || !z->n) return;
     uint32_t pos = 0, k;
     int32_t pred = 0, idx = 0;
     for (k = 0; k < SMP_GRID; k++) {
         uint32_t target = (uint32_t)(((uint64_t)k * z->n) >> 7);
         while (pos < target && pos < z->n) {
-            uint32_t b = SMP_DATA[z->off + (pos >> 1)];
-            uint32_t code = (pos & 1u) ? (b >> 4) : (b & 15u);
-            int32_t step = IMA_STEP[(uint32_t)idx <= 88u ? idx : 88], vd = step >> 3;
-            if (code & 4u) vd += step;
-            if (code & 2u) vd += step >> 1;
-            if (code & 1u) vd += step >> 2;
-            pred = clamp(pred + ((code & 8u) ? -vd : vd), -32768, 32767);
-            idx = clamp(idx + IMA_IDX[code & 7u], 0, 88);
+            smp_decode_at(z, pos, &pred, &idx);
             pos++;
         }
         sp->grid[k] = (uint32_t)(uint16_t)pred | ((uint32_t)idx << 16);
     }
+}
+/* decoder state ready to read sample pos (decodes grid checkpoint .. pos) */
+static void smp_seek_state(smp_part_t *sp, const smp_zone_t *z, uint32_t zi, uint32_t pos, int32_t *pred, int32_t *idx)
+{
+    *pred = 0; *idx = 0;
+    if (!z || !z->n) return;
+    if (pos >= z->n) pos = z->n - 1u;
+    if (!sp) {
+        for (uint32_t p = 0; p < pos; p++) smp_decode_at(z, p, pred, idx);
+        return;
+    }
+    smp_ensure_grid(sp, z, zi);
+    uint32_t k = (uint32_t)(((uint64_t)pos << 7) / z->n);
+    if (k >= SMP_GRID) k = SMP_GRID - 1u;
+    uint32_t p = (uint32_t)(((uint64_t)k * z->n) >> 7);
+    int32_t pr = (int16_t)(sp->grid[k] & 0xFFFFu);
+    int32_t ix = (int32_t)((sp->grid[k] >> 16) & 127u);
+    while (p < pos && p < z->n) { smp_decode_at(z, p, &pr, &ix); p++; }
+    *pred = pr; *idx = ix;
+}
+static void smp_cache_fill(smp_part_t *sp, const smp_zone_t *z, uint32_t zi, uint32_t start)
+{
+    if (!sp || !z || !z->n) { if (sp) sp->scache_count = 0; return; }
+    if (start >= z->n) start = z->n - 1u;
+    smp_ensure_grid(sp, z, zi);
+    uint32_t k = (uint32_t)(((uint64_t)start << 7) / z->n);
+    if (k >= SMP_GRID) k = SMP_GRID - 1u;
+    uint32_t pos = (uint32_t)(((uint64_t)k * z->n) >> 7);
+    int32_t pred = (int16_t)(sp->grid[k] & 0xFFFFu);
+    int32_t idx = (int32_t)((sp->grid[k] >> 16) & 127u);
+    while (pos < start && pos < z->n) { smp_decode_at(z, pos, &pred, &idx); pos++; }
+    uint32_t count = 0;
+    while (count < SMP_SCACHE && pos < z->n) {
+        sp->scache[count++] = (int16_t)smp_decode_at(z, pos, &pred, &idx);
+        pos++;
+    }
+    sp->scache_start = start;
+    sp->scache_count = count;
+}
+static inline int32_t smp_pcm_at(smp_part_t *sp, const smp_zone_t *z, uint32_t zi, int32_t pos)
+{
+    if (!sp || !z || !z->n) return 0;
+    if (pos < 0) pos = 0;
+    if ((uint32_t)pos >= z->n) pos = (int32_t)z->n - 1;
+    if (!(sp->scache_count && (uint32_t)pos >= sp->scache_start &&
+          (uint32_t)pos < sp->scache_start + sp->scache_count)) {
+        uint32_t start = (uint32_t)pos > 128u ? (uint32_t)pos - 128u : 0u;
+        smp_cache_fill(sp, z, zi, start);
+    }
+    if ((uint32_t)pos >= sp->scache_start && (uint32_t)pos < sp->scache_start + sp->scache_count)
+        return sp->scache[(uint32_t)pos - sp->scache_start];
+    return 0;
+}
+static inline int32_t smp_cubic_q15(int32_t y0, int32_t y1, int32_t y2, int32_t y3, int32_t mu_q15)
+{
+    int32_t a0 = ((3 * (y1 - y2) - y0 + y3) >> 1);
+    int32_t a1 = y0 + 2 * y2 - ((5 * y1 + y3) >> 1);
+    int32_t a2 = (y2 - y0) >> 1;
+    int32_t t = (int32_t)(((int64_t)a0 * mu_q15) >> 15) + a1;
+    t = (int32_t)(((int64_t)t * mu_q15) >> 15) + a2;
+    return (int32_t)(((int64_t)t * mu_q15) >> 15) + y1;
 }
 
 static void smp_fill_rbuf(smp_part_t *sp, const smp_zone_t *z, uint32_t vi, uint32_t ws, uint32_t n)
@@ -218,27 +363,13 @@ static void smp_fill_rbuf(smp_part_t *sp, const smp_zone_t *z, uint32_t vi, uint
     int32_t idx = (int32_t)((sp->grid[k] >> 16) & 127u);
 
     while (pos < ws && pos < z->n) {
-        uint32_t b = SMP_DATA[z->off + (pos >> 1)];
-        uint32_t code = (pos & 1u) ? (b >> 4) : (b & 15u);
-        int32_t step = IMA_STEP[(uint32_t)idx <= 88u ? idx : 88], vd = step >> 3;
-        if (code & 4u) vd += step;
-        if (code & 2u) vd += step >> 1;
-        if (code & 1u) vd += step >> 2;
-        pred = clamp(pred + ((code & 8u) ? -vd : vd), -32768, 32767);
-        idx = clamp(idx + IMA_IDX[code & 7u], 0, 88);
+        smp_decode_at(z, pos, &pred, &idx);
         pos++;
     }
 
     for (uint32_t i = 0; i < n && pos < z->n; i++) {
-        uint32_t b = SMP_DATA[z->off + (pos >> 1)];
-        uint32_t code = (pos & 1u) ? (b >> 4) : (b & 15u);
-        int32_t step = IMA_STEP[(uint32_t)idx <= 88u ? idx : 88], vd = step >> 3;
-        if (code & 4u) vd += step;
-        if (code & 2u) vd += step >> 1;
-        if (code & 1u) vd += step >> 2;
-        pred = clamp(pred + ((code & 8u) ? -vd : vd), -32768, 32767);
-        idx = clamp(idx + IMA_IDX[code & 7u], 0, 88);
-        sp->rbuf[vi][i] = (int16_t)pred;
+        int32_t v = smp_decode_at(z, pos, &pred, &idx);
+        sp->rbuf[vi][i] = (int16_t)v;
         pos++;
     }
     sp->r_ws[vi] = ws;
@@ -262,13 +393,87 @@ static inline int32_t sample_rev_next(const smp_zone_t *z, voice_t *v, smp_part_
     return sp->rbuf[vi][q - ws];
 }
 
-static const char *const N_SMP_MODE[] = {"ONE", "SUS", "LOOP", "REV", "PING"};
+static const char *const N_SMP_MODE[] = {"ONE", "SUS", "LOOP", "REV", "PING", "CHOPS", "1CHOP", "LCHOP", "SCRUB"};
 static const char *const N_SMP_SYNC[] = {
     "--", "1 STEP", "2 STEPS", "1 BEAT", "2 BEATS", "1 BAR", "2 BARS", "4 BARS"
 };
 static const uint8_t SMP_SYNC_STEPS[8] = {
     0, 1, 2, 4, 8, 16, 32, 64
 };
+
+/* ---- zone selection and normalized trim/slice ranges ---- */
+static uint32_t smp_zone_first(uint32_t si)
+{
+    if (si < SMP_NSETS) return SMP_SETS[si].z0;
+    uint32_t k = (si - SMP_NSETS) % SMP_USER_SLOTS;
+    return usr_nz[k] ? (0x8000u | (k << 5)) : 0xFFFFu;
+}
+static uint32_t smp_zone_for_note(uint32_t si, uint32_t note)
+{
+    if (si < SMP_NSETS) {
+        const smp_set_t *set = &SMP_SETS[si];
+        for (uint32_t i = 0; i < set->nz; i++)
+            if (note >= SMP_ZONES[set->z0 + i].lo && note <= SMP_ZONES[set->z0 + i].hi)
+                return set->z0 + i;
+        return set->z0;
+    }
+    uint32_t k = (si - SMP_NSETS) % SMP_USER_SLOTS;
+    for (uint32_t i = 0; i < usr_nz[k]; i++)
+        if (note >= usr_zone[k][i].lo && note <= usr_zone[k][i].hi)
+            return 0x8000u | (k << 5) | i;
+    return usr_nz[k] ? (0x8000u | (k << 5)) : 0xFFFFu;
+}
+static void smp_trim_range(const track_t *t, const smp_zone_t *z, uint32_t *a, uint32_t *b)
+{
+    *a = *b = 0;
+    if (!z || !z->n) return;
+    uint32_t sp = (uint32_t)clamp((int32_t)t->p[P_E5], 0, 100);
+    uint32_t ep = (uint32_t)clamp((int32_t)t->p[P_E6], 0, 100);
+    if (ep <= sp) ep = 100u;
+    uint32_t apos = (uint32_t)(((uint64_t)z->n * sp) / 100u);
+    uint32_t bpos = (uint32_t)(((uint64_t)z->n * ep) / 100u);
+    if (bpos > z->n) bpos = z->n;
+    if (apos >= z->n) apos = z->n ? z->n - 1u : 0u;
+    if (bpos <= apos) bpos = (apos + 1u <= z->n) ? apos + 1u : z->n;
+    *a = apos; *b = bpos;
+}
+static void smp_slice_range(const track_t *t, const smp_zone_t *z, uint32_t sl, uint32_t *a, uint32_t *b)
+{
+    *a = *b = 0;
+    if (!z || !z->n) return;
+    uint32_t ti = smp_trk_index(t);
+    smp_ui_t *u = &smp_ui[ti];
+    uint32_t n = u->nsl;
+    if (n < 1u || n > SMP_UI_SLICES) n = 8u;
+    sl %= n;
+    uint32_t c0 = sl ? u->cut[sl] : 0u;
+    uint32_t c1 = (sl + 1u >= n) ? 65535u : u->cut[sl + 1u];
+    if (sl && !c0) c0 = (uint32_t)sl * 65535u / n;
+    if (sl + 1u < n && !c1) c1 = (uint32_t)(sl + 1u) * 65535u / n;
+    if (c0 >= 65535u) c0 = 0;
+    if (c1 > 65535u) c1 = 65535u;
+    if (c1 <= c0) { c0 = (uint32_t)sl * 65535u / n; c1 = (uint32_t)(sl + 1u) * 65535u / n; }
+    uint32_t sa = (uint32_t)(((uint64_t)z->n * c0) / 65535u);
+    uint32_t sb = (uint32_t)(((uint64_t)z->n * c1) / 65535u);
+    if (sb <= sa) sb = (sa + 1u <= z->n) ? sa + 1u : z->n;
+    uint32_t ta, tb;
+    smp_trim_range(t, z, &ta, &tb);
+    uint32_t ra = sa < ta ? ta : sa;
+    uint32_t rb = sb > tb ? tb : sb;
+    if (rb > ra) { *a = ra; *b = rb; }
+    else { *a = sa; *b = sb > z->n ? z->n : sb; }   /* slice lies outside trim: play the slice itself */
+}
+static uint32_t smp_play_step(const track_t *t, const smp_zone_t *z, int32_t p16)
+{
+    int32_t d16 = clamp(p16 + (int32_t)t->p[P_E2] * 16 - z->root16, -1536, 576);
+    uint32_t r = pow2_q16(d16);
+    uint32_t speed_pct = (uint32_t)clamp(t->p[P_E3] ? t->p[P_E3] : 100, 10, 400);
+    uint32_t stepq = (uint32_t)((((uint64_t)(r >> 8) * (z->rate >> 8)) * speed_pct) / 100u);
+    uint32_t strch_pct = (uint32_t)clamp(t->p[P_E4] ? t->p[P_E4] : 100, 25, 400);
+    uint32_t adv = (stepq * 100u) / strch_pct;
+    if (!adv) adv = 1u;
+    return adv;
+}
 
 static void sample_tempo_sync(track_t *t, int sync_idx)
 {
@@ -278,14 +483,7 @@ static void sample_tempo_sync(track_t *t, int sync_idx)
     uint32_t bpm = song.g[G_BPM] ? (uint32_t)song.g[G_BPM] : 120u;
 
     uint32_t si = (uint32_t)t->p[P_E0] % SMP_NALL;
-    uint32_t zi = 0xFFFFu;
-    if (si < SMP_NSETS) {
-        zi = SMP_SETS[si].z0;
-    } else {
-        uint32_t k = si - SMP_NSETS;
-        if (usr_nz[k] > 0)
-            zi = 0x8000u | (k << 5);
-    }
+    uint32_t zi = smp_zone_first(si);
     const smp_zone_t *z = smp_zone(zi);
     if (!z || !z->n)
         return;
@@ -293,7 +491,6 @@ static void sample_tempo_sync(track_t *t, int sync_idx)
     uint32_t start_pct = (uint32_t)clamp(t->p[P_E5], 0, 100);
     uint32_t end_pct = (uint32_t)clamp(t->p[P_E6], 0, 100);
     if (end_pct <= start_pct) end_pct = 100u;
-    /* 32-bit safe: the toolchain has no __udivdi3, and a 64-bit divide by a variable needs it */
     uint32_t start_pos = (z->n / 100u) * start_pct + ((z->n % 100u) * start_pct) / 100u;
     uint32_t end_pos = (z->n / 100u) * end_pct + ((z->n % 100u) * end_pct) / 100u;
     uint32_t n_samples = (end_pos > start_pos) ? (end_pos - start_pos) : z->n;
@@ -307,9 +504,6 @@ static void sample_tempo_sync(track_t *t, int sync_idx)
     if (!stepq) stepq = 65536u;
 
     uint32_t s_target = (steps * 661500u) / bpm;
-    /* STRCH = s_target * stepq * 100 / (n_samples * 65536). Fold the 65536 into the
-       product (stepq is a Q16 rate) so the only division left is 32-bit: a 64-bit
-       divide by a variable would need __udivdi3, which this toolchain does not have. */
     uint32_t rate_q16 = (uint32_t)(((uint64_t)s_target * (uint64_t)stepq) >> 16);
     uint32_t strch = (uint32_t)((rate_q16 * 100u) / (n_samples ? n_samples : 1u));
 
@@ -319,14 +513,18 @@ static void sample_tempo_sync(track_t *t, int sync_idx)
 static void sample_note_on(track_t *t, voice_t *v)
 {
     uint32_t si = (uint32_t)t->p[P_E0] % SMP_NALL, i, zi = 0xFFFFu, width = 128u;
-    if (si < SMP_NSETS) {                           /* a built-in set: its zones split the keyboard */
+    uint32_t mode = smp_mode_of(t->p);
+    int pad_slice = (v->note < 16u);                /* pads send 0..15: always trigger slices of the first zone */
+    if (smp_is_chop(mode) || pad_slice) {
+        zi = smp_zone_first(si);
+    } else if (si < SMP_NSETS) {                    /* a built-in set: its zones split the keyboard */
         const smp_set_t *set = &SMP_SETS[si];
         for (i = 0; i < set->nz; i++)
             if (v->note >= SMP_ZONES[set->z0 + i].lo && v->note <= SMP_ZONES[set->z0 + i].hi) {
                 zi = set->z0 + i;
                 break;
             }
-        v->s[4] = (int32_t)(zi == 0xFFFFu ? set->z0 : zi);
+        if (zi == 0xFFFFu) zi = set->z0;
     } else {                                        /* user slot: silent if empty; the narrowest zone plays */
         uint32_t k = si - SMP_NSETS;
         for (i = 0; i < usr_nz[k]; i++) {
@@ -336,83 +534,244 @@ static void sample_note_on(track_t *t, voice_t *v)
                 width = z->hi - z->lo;
             }
         }
-        v->s[4] = (int32_t)(zi == 0xFFFFu ? 0 : zi);
+        if (zi == 0xFFFFu) zi = 0;
     }
+    v->s[4] = (int32_t)(zi == 0xFFFFu ? 0 : zi);
     const smp_zone_t *z = smp_zone((uint32_t)v->s[4]);
-    uint32_t mode = (uint32_t)t->p[P_E1] % 5u;
-    uint32_t start_pct = (uint32_t)clamp(t->p[P_E5], 0, 100);
-    uint32_t end_pct = (uint32_t)clamp(t->p[P_E6], 0, 100);
-    if (end_pct <= start_pct) end_pct = 100u;
-    uint32_t start_pos = z && z->n ? (uint32_t)((uint64_t)z->n * start_pct / 100u) : 0;
-    uint32_t end_pos = z && z->n ? (uint32_t)((uint64_t)z->n * end_pct / 100u) : 0;
-    if (end_pos <= start_pos) end_pos = (start_pos + 1u <= (z ? z->n : 0)) ? start_pos + 1u : (z ? z->n : 0);
-
     smp_part_t *sp = smp_part_of(t);
     uint32_t vi = (uint32_t)(v - t->v);
-    if (sp && z && z->n && (mode == 3 || mode == 4)) {
-        smp_ensure_grid(sp, z, (uint32_t)v->s[4]);
-        sp->r_ws[vi] = 0xFFFFFFFFu;
+    v->ph[0] = 0; v->ph[1] = 0; v->ph[2] = 0;
+    v->s[0] = 0; v->s[1] = 0; v->s[2] = 0; v->s[3] = 0;
+    v->s[5] = 0; v->s[6] = (int32_t)(zi == 0xFFFFu); v->s[7] = 0;
+    if (smp_set_missing(si)) {
+        v->s[6] = 2;                                /* no sample data: sine fallback */
+        return;
     }
+    if (!z || !z->n) { v->s[6] = 2; return; }
 
-    if (mode == 3) { /* REV */
-        v->ph[0] = end_pos;
-        v->ph[2] = 1; /* 1 = playing backwards */
-    } else if (mode == 4) { /* PING */
-        v->ph[0] = start_pos;
-        v->ph[2] = 2; /* 2 = ping-pong, currently forward */
-    } else {
-        v->ph[0] = start_pos;
-        v->ph[2] = 0; /* forward */
+    if (mode == SMP_SCRUB) {
+        if (v == &t->v[0] && sp) sp->sauto_gate = 0;
+        v->ph[0] = 0;
+        return;
     }
-    v->ph[1] = 0;
-    v->s[0] = 0;
-    v->s[1] = 0;
-    v->s[2] = v->s[3] = 0;
-    v->s[6] = zi == 0xFFFFu;     /* 1 = sample ended; kit key with no sound stays silent */
-    v->s[7] = 0;                 /* lo-pass state */
-    if (smp_set_missing(si))
-        v->s[6] = 2;             /* 2 = no sample data: the sine (smp_sine; ph[0] its phase) */
+    uint32_t start_pos, end_pos;
+    if (smp_is_chop(mode) || pad_slice) {
+        uint32_t ns = smp_ui[smp_trk_index(t)].nsl;
+        if (ns < 1u || ns > SMP_UI_SLICES) ns = 8u;
+        uint32_t sl = pad_slice ? ((uint32_t)v->note % ns)
+                    : (v->note >= 60u) ? ((uint32_t)v->note - 60u) % ns : 0u;
+        v->s[5] = (int32_t)sl | (pad_slice ? 0x100 : 0);
+        smp_slice_range(t, z, sl, &start_pos, &end_pos);
+    } else {
+        smp_trim_range(t, z, &start_pos, &end_pos);
+    }
+    if (sp) {
+        smp_ensure_grid(sp, z, (uint32_t)v->s[4]);
+        if (mode == SMP_PING) sp->r_ws[vi] = 0xFFFFFFFFu;
+    }
+    if (mode == SMP_REV) {
+        v->ph[0] = end_pos;
+        v->ph[2] = 1;                               /* playing backwards */
+        int32_t pr, ix;
+        smp_seek_state(sp, z, (uint32_t)v->s[4], end_pos > 0u ? end_pos - 1u : 0u, &pr, &ix);
+        v->s[0] = pr; v->s[1] = ix;
+    } else {
+        if (mode == SMP_PING) {
+            v->ph[0] = start_pos;
+            v->ph[2] = 2;                           /* ping-pong, currently forward */
+        } else {
+            v->ph[0] = start_pos;
+            v->ph[2] = 0;
+        }
+        smp_seek_state(sp, z, (uint32_t)v->s[4], start_pos, &v->s[0], &v->s[1]);
+    }
+}
+
+/* ---- unified SCRUB mode: block-rate heavy platter physics ---- */
+static void sample_block(track_t *t)
+{
+    if (smp_mode_of(t->p) != SMP_SCRUB) return;
+    uint32_t pi = (uint32_t)(t - trk);
+    if (pi >= NPART) return;
+    smp_part_t *sp = smp_part_of(t);
+    if (!sp) return;
+    uint32_t si = (uint32_t)t->p[P_E0] % SMP_NALL;
+    if (smp_set_missing(si)) return;
+    uint32_t zi = smp_zone_for_note(si, 60u);
+    const smp_zone_t *z = smp_zone(zi);
+    if (!z || !z->n) return;
+    smp_ui_t *u = &smp_ui[pi];
+    uint32_t ta, tb;
+    smp_trim_range(t, z, &ta, &tb);
+    if (!sp->sinit || sp->ssrc != (uint8_t)si) {
+        sp->sinit = 1; sp->ssrc = (uint8_t)si;
+        sp->spos = sp->starget = sp->ssmoothed = (int64_t)ta << 16;
+        sp->svel = 0; sp->sprev_step = 0; sp->stouch = 0; sp->slp = 0;
+        sp->slast_ui = (int16_t)u->scrub; sp->sauto_gate = 0; sp->scache_count = 0;
+    }
+    smp_ensure_grid(sp, z, zi);
+    if (u->scrub_hold > 0u) u->scrub_hold--;
+    uint32_t spct = (uint32_t)clamp((int32_t)u->scrub, 0, 100);
+    int64_t target = ((int64_t)ta << 16) + ((int64_t)(tb - ta) * (int64_t)spct << 16) / 100;
+    if ((int16_t)spct != sp->slast_ui || u->scrub_hold > 0u) {
+        if (sp->stouch == 0u) sp->ssmoothed = sp->spos;
+        sp->slast_ui = (int16_t)spct;
+        sp->starget = target;
+        sp->stouch = 1100u;
+    }
+    if (sp->stouch > 0u) sp->stouch--;
+
+    int32_t motor = 0;
+    if (sp->stouch == 0u) {
+        if (song.playing || (t->v[0].active && t->v[0].gate && !sp->sauto_gate))
+            motor = (int32_t)smp_play_step(t, z, 60 * 16);
+    }
+    if (sp->stouch > 0u) {
+        /* heavy mass-spring-damper: smooth target slew, proportional velocity servo, platter momentum */
+        const int32_t slew_alpha = 760;
+        int64_t pd = sp->starget - sp->ssmoothed;
+        int64_t ps = (pd * slew_alpha) / 32768;
+        if (ps == 0 && pd != 0) ps = pd > 0 ? 1 : -1;
+        sp->ssmoothed += ps;
+        int64_t err = sp->ssmoothed - sp->spos;
+        int32_t k_vel = 36;
+        int64_t tv64 = (err * k_vel) / 32768;
+        if (tv64 > 393216) tv64 = 393216;
+        if (tv64 < -393216) tv64 = -393216;
+        int32_t target_vel = (int32_t)tv64;
+        int32_t vd = target_vel - sp->svel;
+        int32_t vs = (int32_t)(((int64_t)vd * 860) / 32768);
+        if (vs == 0 && vd != 0) vs = vd > 0 ? 1 : -1;
+        sp->svel += vs;
+        int64_t abserr = err < 0 ? -err : err;
+        int64_t rem = sp->starget - sp->spos;
+        if (rem < 0) rem = -rem;
+        if (abserr < 16384 && rem < 65536 && sp->svel > -256 && sp->svel < 256) {
+            sp->spos = sp->starget;
+            sp->ssmoothed = sp->starget;
+            sp->svel = 0;
+        }
+    } else if (motor != 0) {
+        sp->svel += (int32_t)(((int64_t)(motor - sp->svel) * 420) >> 15);
+    } else {
+        sp->svel = (int32_t)(((int64_t)sp->svel * 31900) >> 15);
+        int32_t coul = 48;
+        if (sp->svel > 0) sp->svel = sp->svel > coul ? sp->svel - coul : 0;
+        else if (sp->svel < 0) sp->svel = sp->svel < -coul ? sp->svel + coul : 0;
+        if (sp->svel > -64 && sp->svel < 64) sp->svel = 0;
+    }
+    if (sp->svel > 524288) sp->svel = 524288;
+    if (sp->svel < -524288) sp->svel = -524288;
+
+    if (!t->v[0].active && (sp->stouch > 0u || song.playing)) {
+        voice_t *v = &t->v[0];
+        v->active = 1; v->gate = 1; v->stage = 2; v->note = 60; v->vel = 127;
+        v->env = 1 << 24; v->env_out = 32767;
+        v->pitch16 = 60 * 16; v->pitch_cur = 60 * 16;
+        v->ph[0] = 0; v->ph[1] = 0; v->ph[2] = 0;
+        v->s[4] = (int32_t)zi; v->s[5] = 0; v->s[6] = 0; v->s[7] = 0;
+        sp->sauto_gate = 1;
+    }
+    if (t->v[0].active && t->v[0].gate && sp->sauto_gate && !song.playing && sp->stouch == 0u && motor == 0) {
+        t->v[0].gate = 0; t->v[0].stage = 3; t->v[0].fstage = 3; sp->sauto_gate = 0;
+    }
+}
+
+static void sample_render_scrub(track_t *t, voice_t *v, int32_t *out, uint32_t n, const vmod_t *m)
+{
+    const int16_t *p = t->p;
+    int32_t lp = 4000 + ((clamp((127 << 8) + m->cutoff, 0, 127 << 8) * 28767) >> 15);
+    if (v != &t->v[0]) return;
+    smp_part_t *sp = smp_part_of(t);
+    uint32_t si = (uint32_t)p[P_E0] % SMP_NALL;
+    uint32_t zi = smp_zone_for_note(si, 60u);
+    const smp_zone_t *z = smp_zone(zi);
+    if (v->s[6] == 2 || smp_set_missing(si) || !sp || !z || !z->n) {
+        smp_sine(out, n, m, p[P_E2] * 16, lp, &v->ph[0], &v->s[7]);
+        return;
+    }
+    uint32_t ta, tb;
+    smp_trim_range(t, z, &ta, &tb);
+    if (!sp->sinit) {
+        sp->sinit = 1; sp->ssrc = (uint8_t)si;
+        sp->spos = sp->starget = sp->ssmoothed = (int64_t)ta << 16;
+        sp->svel = sp->sprev_step = 0; sp->slast_ui = (int16_t)smp_ui[smp_trk_index(t)].scrub;
+    }
+    int64_t lo = (int64_t)ta << 16, hi = (int64_t)tb << 16;   /* Q16 source sample bounds */
+    int32_t target_step = sp->svel;
+    int32_t cur_step = sp->sprev_step;
+    int32_t step_inc = (target_step - cur_step) / (int32_t)(n ? n : 1u);
+    int32_t spd = target_step < 0 ? -target_step : target_step;
+    int32_t speed_scale_q15 = 0;
+    if (spd >= 1024) speed_scale_q15 = 32768;
+    else if (spd >= 32) speed_scale_q15 = (spd * 32768) / 1024;
+    int32_t user_cutoff = 6000 + ((clamp(28000 + m->cutoff, 0, 127 << 8) * 26767) >> 15);
+    int32_t sf = spd >> 1; if (sf > 32768) sf = 32768;
+    int32_t lp_scale = 11000 + ((21768 * sf) >> 15);
+    int32_t lp_eff = clamp((user_cutoff * lp_scale) >> 15, 4500, 30000);
+    for (uint32_t i = 0; i < n; i++) {
+        cur_step += step_inc;
+        sp->spos += cur_step;
+        if (sp->spos <= lo) { sp->spos = lo; sp->svel = 0; }
+        else if (sp->spos >= hi) { sp->spos = hi; sp->svel = 0; }
+        if (speed_scale_q15 <= 16) {
+            sp->slp = (int32_t)(((int64_t)sp->slp * 31000) >> 15);
+            continue;
+        }
+        int32_t p1 = (int32_t)(sp->spos >> 16);
+        int32_t frac_q15 = (int32_t)((sp->spos >> 1) & 0x7FFF);
+        int32_t y0 = smp_pcm_at(sp, z, zi, p1 - 1);
+        int32_t y1 = smp_pcm_at(sp, z, zi, p1);
+        int32_t y2 = smp_pcm_at(sp, z, zi, p1 + 1);
+        int32_t y3 = smp_pcm_at(sp, z, zi, p1 + 2);
+        int32_t s_val = clamp(smp_cubic_q15(y0, y1, y2, y3, frac_q15), -32768, 32767);
+        if (speed_scale_q15 < 32768) s_val = (s_val * speed_scale_q15) >> 15;
+        sp->slp += mulq15(s_val - sp->slp, lp_eff);
+        out[i] += voice_amp(sp->slp, m, i) << 1;
+    }
+    sp->sprev_step = target_step;
 }
 
 static void sample_render(track_t *t, voice_t *v, int32_t *out, uint32_t n, const vmod_t *m)
 {
     const int16_t *p = t->p;
+    uint32_t mode = smp_mode_of(p);
+    if (mode == SMP_SCRUB) {
+        sample_render_scrub(t, v, out, n, m);
+        return;
+    }
     const smp_zone_t *z = smp_zone((uint32_t)v->s[4]);
-    uint32_t i, frac = v->ph[1];
-    /* Pitch tuning: note pitch + PTCH (P_E2) */
-    int32_t d16 = clamp(m->pitch16 + p[P_E2] * 16 - z->root16, -1536, 576);
-    uint32_t r = pow2_q16(d16);
-    /* SPEED (P_E3): 10%..400% */
-    uint32_t speed_pct = (uint32_t)clamp(p[P_E3] ? p[P_E3] : 100, 10, 400);
-    uint32_t stepq = (uint32_t)((((uint64_t)(r >> 8) * (z->rate >> 8)) * speed_pct) / 100u);
-    /* STRCH (P_E4): 25%..400% - alters the sample advance step */
-    uint32_t strch_pct = (uint32_t)clamp(p[P_E4] ? p[P_E4] : 100, 25, 400);
-    uint32_t stepq_adv = (stepq * 100u) / strch_pct;
-
     int32_t lp = 4000 + ((clamp((127 << 8) + m->cutoff, 0, 127 << 8) * 28767) >> 15);
-    uint32_t mode = (uint32_t)p[P_E1] % 5u; /* 0=ONE, 1=SUS, 2=LOOP, 3=REV, 4=PING */
-    uint32_t start_pos = (uint32_t)((uint64_t)z->n * (uint32_t)clamp(p[P_E5], 0, 100) / 100u);
-    uint32_t end_pos = (uint32_t)((uint64_t)z->n * (uint32_t)clamp(p[P_E6], 0, 100) / 100u);
-    if (end_pos <= start_pos) end_pos = (start_pos + 1u <= z->n) ? start_pos + 1u : z->n;
-
-    smp_part_t *sp = smp_part_of(t);
-    uint32_t vi = (uint32_t)(v - t->v);
-    uint32_t is_rev = v->ph[2] & 1u;
-    uint32_t is_ping = (mode == 4);
-
     if (v->s[6] == 2) {                               /* no sample data: the sine at the note's pitch + PTCH */
         smp_sine(out, n, m, p[P_E2] * 16, lp, &v->ph[0], &v->s[7]);
         return;
     }
-    if (v->s[6] || !z->n) {
+    if (v->s[6] || !z || !z->n) {
         v->active = 0;
         return;
     }
+    uint32_t i, frac = v->ph[1];
+    uint32_t stepq_adv = smp_play_step(t, z, m->pitch16);
+    uint32_t start_pos, end_pos;
+    if (smp_is_chop(mode) || (v->s[5] & 0x100))
+        smp_slice_range(t, z, (uint32_t)(v->s[5] >= 0 ? (v->s[5] & 0x0FF) : 0), &start_pos, &end_pos);
+    else smp_trim_range(t, z, &start_pos, &end_pos);
+    uint32_t loop_start = start_pos, loop_end = end_pos;
+    if (mode == SMP_LOOP && z->looped && z->ls < z->le && z->ls >= start_pos && z->le <= end_pos) {
+        loop_start = z->ls; loop_end = z->le;
+    }
+    int loopy = (mode == SMP_SUS || mode == SMP_LOOP || mode == SMP_CHOPS || mode == SMP_LOOPCHOP);
+
+    smp_part_t *sp = smp_part_of(t);
+    uint32_t vi = (uint32_t)(v - t->v);
+    uint32_t is_rev = v->ph[2] & 1u;
+    uint32_t is_ping = (mode == SMP_PING);
+
     if (v->ph[1] == 0 && v->s[3] == 0) {
         if (is_rev) {
             v->s[3] = sample_rev_next(z, v, sp, vi, start_pos);
         } else {
-            v->s[3] = sample_next(z, v, mode == 2);         /* prime the interpolator */
+            v->s[3] = sample_next(z, v, 0);         /* prime the interpolator */
         }
     }
     for (i = 0; i < n; i++) {
@@ -423,13 +782,12 @@ static void sample_render(track_t *t, voice_t *v, int32_t *out, uint32_t n, cons
             v->s[2] = v->s[3];
             if (is_rev) {
                 if (v->ph[0] <= start_pos) {
-                    if (is_ping && (v->gate || mode == 4)) {
+                    if (is_ping) {
                         /* Ping-pong: bounce off start_pos, switch to forward */
                         is_rev = 0;
                         v->ph[2] &= ~1u;
                         v->ph[0] = start_pos;
-                        v->s[0] = 0;
-                        v->s[1] = 0;
+                        smp_seek_state(sp, z, (uint32_t)v->s[4], start_pos, &v->s[0], &v->s[1]);
                         v->s[3] = sample_next(z, v, 0);
                     } else {
                         v->s[6] = 1;
@@ -444,7 +802,7 @@ static void sample_render(track_t *t, voice_t *v, int32_t *out, uint32_t n, cons
                     v->s[3] = sample_rev_next(z, v, sp, vi, start_pos);
                 }
             } else {
-                if (v->ph[0] >= end_pos || v->ph[0] >= z->n) {                   /* reached end of sample or trim */
+                if (v->ph[0] >= loop_end || v->ph[0] >= z->n) {   /* reached end of slice/trim/sample */
                     if (is_ping) {
                         /* Ping-pong: bounce off end_pos, switch to reverse */
                         is_rev = 1;
@@ -452,22 +810,25 @@ static void sample_render(track_t *t, voice_t *v, int32_t *out, uint32_t n, cons
                         v->ph[0] = end_pos;
                         if (sp) sp->r_ws[vi] = 0xFFFFFFFFu;
                         v->s[3] = sample_rev_next(z, v, sp, vi, start_pos);
-                    } else if (mode == 2 && v->gate) {                        /* LOOP mode: wrap to beginning or loop start */
-                        v->ph[0] = (z->looped && z->ls < z->le && z->ls >= start_pos && z->le <= end_pos) ? z->ls : start_pos;
-                        v->s[0] = z->looped ? z->pred : 0;
-                        v->s[1] = z->looped ? z->idx : 0;
-                        v->s[3] = sample_next(z, v, 1);
+                    } else if (loopy && v->gate) {                  /* loop while held */
+                        v->ph[0] = loop_start;
+                        if (mode == SMP_LOOP && loop_start == z->ls && z->looped) {
+                            v->s[0] = z->pred; v->s[1] = z->idx;
+                        } else {
+                            smp_seek_state(sp, z, (uint32_t)v->s[4], loop_start, &v->s[0], &v->s[1]);
+                        }
+                        v->s[3] = sample_next(z, v, 0);
                     } else {
                         v->s[6] = 1;
                         v->s[3] = 0;
-                        if (frac >= 65536u) {                /* past the last sample-to-zero interval */
+                        if (frac >= 65536u) {            /* past the last sample-to-zero interval */
                             v->s[2] = 0;
                             frac &= 65535u;
                         }
                         break;
                     }
                 } else {
-                    v->s[3] = sample_next(z, v, mode == 2);
+                    v->s[3] = sample_next(z, v, 0);
                 }
             }
         }
@@ -482,10 +843,9 @@ static void sample_render(track_t *t, voice_t *v, int32_t *out, uint32_t n, cons
 
 static int32_t sample_amp(track_t *t, voice_t *v, int32_t adsr)
 {
-    const int16_t *p = t->p;
-    uint32_t mode = (uint32_t)p[P_E1] % 5u;
-    if ((mode == 0 || mode == 3) && v->stage == 3u && v->s[6] == 0) {
-        v->stage = 2; /* ONE / REV: note-off does not cut off the sample; plays to end */
+    uint32_t mode = smp_mode_of(t->p);
+    if ((mode == SMP_ONE || mode == SMP_REV || mode == SMP_ONECHOP) && v->stage == 3u && v->s[6] == 0) {
+        v->stage = 2; /* one-shot modes: note-off does not cut off the sample; plays to end */
     }
     return adsr;
 }
@@ -502,7 +862,7 @@ static const engine_t ENG_SAMPLE = {
     .page_title = {"PLAY", "TRIM"},
     .edit = {
         {"SET", F_ENUM, 0, SMP_NALL - 1, 0, SMP_ALL_NAMES, 0},
-        {"MODE", F_ENUM, 0, 4, 1, N_SMP_MODE, 0},
+        {"MODE", F_ENUM, 0, SMP_NMODE - 1, 1, N_SMP_MODE, 0},
         {"PTCH", F_SEMI, -24, 24, 0, 0, 0},
         {"SPEED", F_PCT, 10, 400, 100, 0, 0},
         {"STRCH", F_PCT, 25, 400, 100, 0, 0},
@@ -515,6 +875,7 @@ static const engine_t ENG_SAMPLE = {
     .note_on = sample_note_on,
     .render = sample_render,
     .amp = sample_amp,
+    .block = sample_block,
     .knob = {P_E2, P_E3, P_E5, P_E6},
     .sampled = 1,
     .mem = sizeof(smp_part_t),

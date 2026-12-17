@@ -1,7 +1,7 @@
 {
   "name": "LOOMVIBE",
-  "version": "1.4",
+  "version": "1.5",
   "author": "Loom FM-1 / VIBE FM SDK port",
-  "description": "Loom 8-track groovebox (7 melodic + DRM, 14 engines, patch macros, live FX, 64-step seq, chord pads) for VIBE FM",
+  "description": "Loom 8-track groovebox (7 melodic + DRM, 14 engines incl. unified sampler, multi-lane arp, patch macros, live FX pad modal, 64-step seq) for VIBE FM",
   "license": "GPL-3.0-only"
 }

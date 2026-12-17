@@ -292,7 +292,9 @@ static const uint8_t LV_BOOT_PAT[NTRK] = {0, 4, 2, 5, 6, 4, 5, 11};
 static void lv_track_default(track_t *t, uint32_t k)
 {
     for (uint32_t i = 0; i < P_E0; i++) t->p[i] = TP[i].def;
-    for (uint32_t i = 0; i < 16u; i++) t->arp_pat[i] = 0x80u;
+    for (uint32_t i = 0; i < 16u; i++) t->arp_pat[i] = 0x08u;   /* root lane (Rt) on: every step starts with the root note */
+    for (uint32_t i = 0; i < 6u; i++) t->arp_ch[i] = 0;
+    t->arp_strum = 0;
     t->arp_pstep = 0;
     t->arp_mode_seen = 0xFFu;
     motion_reset(t);
@@ -309,6 +311,7 @@ static void lv_track_default(track_t *t, uint32_t k)
 static void lv_engine_boot(void)
 {
     chain_defaults(&chain_config);
+    smp_ui_init_all();
     for (uint32_t i = 0; i < G_COUNT; i++) song.g[i] = GP[i].def;
     fm6_init();
     loom_drum_init();
@@ -406,7 +409,7 @@ static void lv_perf_reset_latched(void)
 
 /* ---- state file (vibe_store_*) ---- */
 #define LV_SAVE_MAGIC 0x4C564231u   /* "LVB1" */
-#define LV_SAVE_VER   4u            /* v4: 8 tracks (7 melodic + DRM) + 8 patch macros */
+#define LV_SAVE_VER   5u            /* v5: v4 + multi-lane arp strum + unified sampler slice/zoom state */
 #define LV_SAVE_TRK_OLD 5u          /* v2/v3: T1..T4 + DRM */
 typedef struct {
     int16_t p[P_COUNT];
@@ -425,6 +428,7 @@ typedef struct {
     uint8_t rsv[5];
     lv_save_trk_t t[NTRK];
     macro_t macros[NMACROS];
+    smp_ui_t smpui[NPART];
 } lv_save_t;
 static lv_save_t lv_save;
 static uint8_t lv_solo_mask, lv_arm_mask;
@@ -445,10 +449,12 @@ static void lv_store_save(void)
         track_t *t = &trk[k];
         for (uint32_t i = 0; i < P_COUNT; i++) st->p[i] = t->p[i];
         st->eng_req = t->eng_req; st->preset = t->preset;
-        for (uint32_t i = 0; i < 16u; i++) st->arp_pat[i] = t->arp_pat[i];
+        st->rsv[0] = t->arp_strum; st->rsv[1] = 0;
+        for (uint32_t i = 0; i < 16u; i++) st->arp_pat[i] = (uint8_t)(t->arp_pat[i] & 0x7Fu);
         for (uint32_t i = 0; i < NSTEP; i++) st->step[i] = t->step[i];
     }
     memcpy(lv_save.macros, loom_macros, sizeof lv_save.macros);
+    memcpy(lv_save.smpui, smp_ui, sizeof lv_save.smpui);
     vibe_store_write("loomvibe.sav", &lv_save, (int)sizeof lv_save);
 }
 static uint8_t lv_remap_old_mask(uint8_t m)
@@ -458,14 +464,22 @@ static uint8_t lv_remap_old_mask(uint8_t m)
     if (m & 0x10u) out |= (uint8_t)(1u << NPART);
     return out;
 }
-static void lv_load_track(lv_save_trk_t *st, uint32_t k)
+static void lv_load_track(lv_save_trk_t *st, uint32_t k, int legacy_arp)
 {
     track_t *t = &trk[k];
     for (uint32_t i = 0; i < P_COUNT; i++) t->p[i] = st->p[i];
     t->eng_req = st->eng_req < NENGINES ? st->eng_req : (uint8_t)TRK_DEF[k % NTRK][0];
     if (k >= NPART) t->eng_req = ENGI_DRUM;
     t->preset = st->preset;
-    for (uint32_t i = 0; i < 16u; i++) t->arp_pat[i] = st->arp_pat[i];
+    if (!legacy_arp) {
+        /* old single-note offset pattern (bit 7 = plays): map played steps to the root lane */
+        for (uint32_t i = 0; i < 16u; i++) if (st->arp_pat[i] & 0x80u) legacy_arp = 1;
+    }
+    for (uint32_t i = 0; i < 16u; i++) {
+        if (legacy_arp) t->arp_pat[i] = (uint8_t)((st->arp_pat[i] & 0x80u) ? 0x08u : 0u);
+        else t->arp_pat[i] = (uint8_t)(st->arp_pat[i] & 0x7Fu);
+    }
+    t->arp_strum = st->rsv[0] <= 100u ? st->rsv[0] : 0u;
     for (uint32_t i = 0; i < NSTEP; i++) t->step[i] = st->step[i];
     for (uint32_t i = 0; i < P_COUNT; i++) {
         const param_desc_t *d = track_desc(t, i);
@@ -479,9 +493,13 @@ static int lv_store_load(int boot)
     int r = vibe_store_read("loomvibe.sav", &lv_save, (int)sizeof lv_save);
     if (lv_save.magic != LV_SAVE_MAGIC) return 0;
     const int old_size = (int)(offsetof(lv_save_t, t) + LV_SAVE_TRK_OLD * sizeof(lv_save_trk_t));
+    const int v4_size = (int)offsetof(lv_save_t, smpui);
     int is_old = (lv_save.ver == 2u || lv_save.ver == 3u) && r == old_size;
+    int is_v4 = lv_save.ver == 4u && r == v4_size;
     int is_new = lv_save.ver == LV_SAVE_VER && r == (int)sizeof lv_save;
-    if (!is_old && !is_new) return 0;
+    if (!is_old && !is_v4 && !is_new) return 0;
+    int is_v5 = is_new;
+    is_new = is_new || is_v4;
 
     if (is_old) {
         /* v2/v3 stored T1..T4 + DRM (index 4). Move old DRM to index NPART and fill T5..T7 defaults;
@@ -519,7 +537,7 @@ static int lv_store_load(int boot)
     for (uint32_t k = 0; k < NTRK; k++) {
         if (is_old && k >= 4u && k < NPART) continue;      /* T5..T7 already defaulted */
         if (is_old && k == 4u) continue;                   /* old DRM lives at t[4], now copied to t[NPART] */
-        lv_load_track(&lv_save.t[k], k);
+        lv_load_track(&lv_save.t[k], k, is_old || is_v4);
         if (boot) { trk[k].engine = trk[k].eng_req; eng_mem_claim(&trk[k]); }
     }
     if (is_new) {
@@ -534,6 +552,12 @@ static int lv_store_load(int boot)
                 dc->amt = (int8_t)clamp(dc->amt, -64, 63);
             }
         }
+    }
+    if (is_v5) {
+        memcpy(smp_ui, lv_save.smpui, sizeof smp_ui);
+        for (uint32_t p = 0; p < NPART; p++) smp_ui_sanitize(&smp_ui[p]);
+    } else {
+        smp_ui_init_all();
     }
     vibe_tempo_set((float)song.g[G_BPM]);
     if (!boot) lv_q_panic(LV_TRK_MASK);

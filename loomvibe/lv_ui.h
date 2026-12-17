@@ -17,21 +17,27 @@
 #define UYELLOW 0xF5C93F
 #define UTROUGH 0x0B0D12
 
-/* layout: header 0..30 · creative/visual cell 36..218 · compact knob cards 224..280 · soft keys 282..320 */
-#define VX0 10
-#define VY0 36
-#define VW0 460
-#define VH0 182
-#define CARD_Y 224
-#define CARD_H 56
-#define MIX_Y0 38
+/* layout: left rail 0..60 · compact top status 0..18 · knob cards y 20..62 · creative cell y 66..284 · soft keys y 288..320 */
+#define RAIL_W 60
+#define VX0 64
+#define VY0 66
+#define VW0 410
+#define VH0 218
+#define VCX (VX0 + VW0 / 2)
+#define VY1 (VY0 + VH0)
+#define CARD_Y 20
+#define CARD_H 42
+#define CARD_X(i) (64 + (i) * 102)
+#define CARD_W 100
+#define SOFT_Y 290
+#define MIX_Y0 104
 #define MIX_STEP 22
 #define MIX_H 20
-#define MIX_MUTE_X 370
-#define MIX_SOLO_X 418
-#define MIX_BTN_W 40
-#define PAT_Y0 70
-#define PAT_RH 27
+#define MIX_MUTE_X 396
+#define MIX_SOLO_X 432
+#define MIX_BTN_W 30
+#define PAT_Y0 100
+#define PAT_RH 25
 
 enum {
     PG_START = 0, PG_SOUND, PG_ENV, PG_LFO, PG_ARP, PG_FX, PG_SEQ,
@@ -50,6 +56,23 @@ static uint8_t lv_pad_kind[VIBE_PADS_MAX];
 static uint8_t lv_nav_open, lv_nav_auto;
 static uint32_t lv_nav_t;
 
+/* modals: track settings dropdown, LIVE FX pad mirror, LONG-PRESS state */
+static uint8_t lv_track_modal = 0;
+static uint8_t lv_perf_modal = 0, lv_perf_bank = 0;
+static uint8_t lv_perf_prev_page = PG_START, lv_perf_prev_sub = 0;
+static uint8_t lv_lp_id = 0, lv_lp_fired = 0;
+static uint32_t lv_lp_t = 0;
+
+/* sampler waveform editor gesture state */
+enum { SMP_DRAG_NONE = 0, SMP_DRAG_TRIM0, SMP_DRAG_TRIM1, SMP_DRAG_SLICE, SMP_DRAG_SCRUB, SMP_DRAG_PAN };
+static uint8_t lv_smp_drag, lv_smp_drag_idx;
+static int lv_smp_drag_x, lv_smp_view0, lv_smp_span0;
+/* touch contacts for drag + two-finger pinch */
+static uint8_t lv_touch_contacts;
+static int lv_tp_x[2], lv_tp_y[2];
+static int lv_pinch_last, lv_pinch_center_x;
+static uint32_t lv_pinch_t;
+
 static const char *const LV_KEY_NAME[6] = {"SOUND", "ENV", "LFO", "ARP", "FX", "SEQ"};
 static const uint32_t LV_KEY_RGB[6] = {0xB38CFF, 0xF5C93F, 0x6EE7A8, 0xFF6A1A, 0x3FA9F5, 0xFF5A8A};
 static const uint32_t LV_TRK_RGB[NTRK] = {0x60B0FF, 0xFF9628, 0x6EDC96, 0xFF6096,
@@ -57,23 +80,26 @@ static const uint32_t LV_TRK_RGB[NTRK] = {0x60B0FF, 0xFF9628, 0x6EDC96, 0xFF6096
 #define LV_NSEC 8
 static const uint8_t LV_NAV_PAGES[LV_NSEC] = {PG_SOUND, PG_ENV, PG_LFO, PG_ARP, PG_FX, PG_SEQ, PG_PATCH, PG_PERF};
 static const char *const LV_NAV_NAMES[LV_NSEC] = {"SOUND", "ENV", "LFO", "ARP", "FX", "SEQ", "PATCH", "PERF"};
+static const char *const LV_RAIL_NAMES[LV_NSEC] = {"SND", "ENV", "LFO", "ARP", "FX", "SEQ", "PCH", "LIV"};
 static const uint32_t LV_NAV_RGB[LV_NSEC] = {0xB38CFF, 0xF5C93F, 0x6EE7A8, 0xFF6A1A, 0x3FA9F5, 0xFF5A8A,
                                              0xE879F9, 0x52D6E8};
 #define LV_PATCH_RGB 0xE879F9
 #define LV_PERF_RGB  0x52D6E8
-static const char *const LV_SOFT[6] = {"MIX", "PAT", "PREV", "NEXT", "SAVE", "GLOBAL"};
-static const char *const LV_SOFT_SH[6] = {"MIX", "PAT", "ENG -", "ENG +", "LOAD", "GLOBAL"};
+static const char *const LV_SOFT[6] = {"MIX", "PAT", "PREV", "NEXT", "SAVE", "GLOB"};
+static const char *const LV_SOFT_SH[6] = {"MIX", "PAT", "ENG-", "ENG+", "LOAD", "GLOB"};
 static const char *const LV_HELP[] = {
-    "TITLE", "tap the header title for sections/sub-pages (or K1-K6)",
-    "K1-K6", "SOUND ENV LFO ARP FX SEQ; again: next sub-page (brief popup)",
-    "MORE", "title menu also holds PATCH (8 macros x 3 dests) and PERF (live FX)",
-    "F1-F6", "MIX PAT PREV NEXT SAVE GLOBAL",
-    "1-4", "the four values above the soft keys",
-    "A / B", "track / sound (SEQ: step / note)",
+    "TITLE", "tap header title for sections/sub-pages (or K1-K6)",
+    "K1-K6", "SOUND ENV LFO ARP FX SEQ; again: next sub-page; HOLD: TRACK/ENV SYNC/LFO SYNC/CHORD/LIVE FX/PAT",
+    "RAIL", "left border: 8 sections + 8 tracks; tap track number selects, tap arrow opens VOL/PAN/ENGINE/MUTE/SOLO",
+    "PATCH", "direct PCH button on the left rail; 8 macros x 3 dests",
+    "LIVE FX", "LIV button or hold FX: pad-grid modal mirroring the 16 hardware pads (pads are FX/mutes there)",
+    "F1-F6", "MIX (again: FX-levels page) PAT PREV NEXT SAVE GLOB; hold F1/F3/F4/F5/F6 for MIX FX/engine/load/SYSTEM",
+    "1-4", "the four values in the cards above the display (near the hardware knobs)",
+    "A / B", "track / sound; ARP: STRUM / PROB; SEQ: step / note",
     "DATA", "pattern; push: load (SEQ: toggle step)",
     "SHIFT", "fine; +F3/F4 engine; F5 loads state; +REC clears",
     "KEYS", "play the selected track (OCT -/+ moves them)",
-    "PADS", "chords 1-8, 9-16 strummed (SHIFT: single note); SEQ: steps; MIX: mute / solo",
+    "PADS", "chords 1-8, 9-16 strummed; SEQ: steps; MIX: mute/solo; LIVE FX: 4x4 pad mirror; SAMPLER: slices",
     "REC STOP PLAY", "transport and live recording",
     "HOME", "this overview (hold 1 s: firmware library)",
 };
@@ -92,7 +118,42 @@ static void lv_toast2(const char *a, const char *b)
     lv_toast(t);
 }
 static int lv_blink(void) { return (int)((fm1_ms / 300u) & 1u); }
-static int lv_colx(int i) { return 10 + i * 115 + 57; }
+static int lv_colx(int i) { return CARD_X(i) + CARD_W / 2; }
+
+/* engine identity colours: track numbers and badges are coloured by the loaded engine */
+static uint32_t lv_eng_col(uint32_t e)
+{
+    switch (e % NENGINES) {
+    case 0: return 0x4BE34B;   /* ANALOG   lime */
+    case 12: return 0x32D8E8;  /* FM6      cyan */
+    case 2: return 0x4FE0FF;   /* PHASE    aqua */
+    case 3: return 0xFFA42E;   /* LOFI     amber */
+    case 14: return 0x78D8FF;  /* WAVETABLE sky */
+    case 4: return 0xFF6AAE;   /* SAMPLE   pink */
+    case 13: return 0xFF4CC2;  /* SLICE    hot pink */
+    case 6: return 0xFF7F99;   /* SCRUB    rose */
+    case 8: return 0xC072FF;   /* GRAIN    violet */
+    case 5: return 0xFF8A8A;   /* VOICE    coral */
+    case 7: return 0xFFC04D;   /* WHEEL    gold */
+    case 9: return 0x6AA8FF;   /* PHYS     blue */
+    case 11: return 0x9CF4FF;  /* NOISE    ice */
+    case 10: return 0xFFD84D;  /* DRUM     yellow */
+    default: return 0xC8D0DE;
+    }
+}
+static const char *lv_eng_short(uint32_t e)
+{
+    static const char *const S[NENGINES] = {"ANA", "DIG", "PHS", "LOF", "SMP", "VOX", "SCR", "WHL",
+                                            "GRN", "PHY", "DRM", "NOI", "FM6", "SLC", "WAV"};
+    return S[e % NENGINES];
+}
+static uint8_t lv_eng_of(int t) { return trk[t % NTRK].eng_req % NENGINES; }
+static int lv_is_sampler_track(void) { return (TSEL->eng_req % NENGINES) == ENGI_SAMPLE; }
+static int lv_is_chop_mode(void)
+{
+    int m = TSEL->p[P_E1];
+    return lv_is_sampler_track() && m >= 5 && m <= 7;
+}
 
 /* ---- page / sub-page metadata ---- */
 static const char *lv_page_title(void)
@@ -119,12 +180,12 @@ static uint32_t lv_page_col(void)
     if (lv_page == PG_PERF) return LV_PERF_RGB;
     if (lv_page == PG_MIX || lv_page == PG_GLOBAL) return UACC;
     if (lv_page == PG_PAT) return LV_KEY_RGB[5];
-    return LV_TRK_RGB[song.sel % NTRK];
+    return lv_eng_col(lv_eng_of((int)song.sel));
 }
 static int lv_sub_count(void)
 {
     switch (lv_page) {
-    case PG_SOUND: return 4;
+    case PG_SOUND: return lv_is_sampler_track() ? 5 : 4;
     case PG_ENV: return 4;
     case PG_LFO: return 3;
     case PG_ARP: return 4;
@@ -132,6 +193,7 @@ static int lv_sub_count(void)
     case PG_SEQ: return 2;
     case PG_PATCH: return (int)NMACROS;
     case PG_PERF: return 1;
+    case PG_MIX: return 2;
     case PG_GLOBAL: return 2;
     default: return 1;
     }
@@ -140,14 +202,17 @@ static const char *lv_sub_title(int i)
 {
     static const char *const ENV_T[4] = {"AMP ENV", "FLT ENV", "ENV MOD", "SYNC"};
     static const char *const LFO_T[3] = {"LFO", "DEST", "LFO 2"};
-    static const char *const ARP_T[4] = {"ARP", "ARP 2", "SCALE", "CHORD"};
+    static const char *const ARP_T[4] = {"LANES", "ARP 2", "SCALE", "CHORD"};
     static const char *const FX_T[8] = {"FX", "SLICER", "INSERT", "INS 2", "TAPE", "REVERB", "CHORUS", "SIDE"};
     static const char *const SEQ_T[2] = {"GRID", "TRACK"};
+    static const char *const MIX_T[2] = {"LEVELS", "FX LEVELS"};
     static const char *const GLO_T[2] = {"TEMPO", "SYS"};
     static const char *const MACRO_T[8] = {"MACRO 1", "MACRO 2", "MACRO 3", "MACRO 4",
                                            "MACRO 5", "MACRO 6", "MACRO 7", "MACRO 8"};
     if (lv_page == PG_SOUND) {
-        if (i >= 2) return i == 2 ? "VOICE" : "OUTPUT";
+        if (i == 2) return "VOICE";
+        if (i == 3) return "OUTPUT";
+        if (i == 4) return "SAMPLER";
         const engine_t *e = ENGINES[TSEL->eng_req % NENGINES];
         if (e->page_title[i] && e->page_title[i][0]) return e->page_title[i];
         return i ? "EDIT 2" : "EDIT 1";
@@ -158,68 +223,112 @@ static const char *lv_sub_title(int i)
     case PG_ARP: return ARP_T[i % 4];
     case PG_FX: return FX_T[i % 8];
     case PG_SEQ: return SEQ_T[i % 2];
+    case PG_MIX: return MIX_T[i & 1];
     case PG_PATCH: return MACRO_T[i % (int)NMACROS];
-    case PG_GLOBAL: return GLO_T[i % 2];
+    case PG_GLOBAL: return GLO_T[i & 1];
     default: return "";
     }
 }
 
 /* ---- shared geometry ---- */
-static int lv_track_x(int t) { return 156 + t * 16; }
-static int lv_track_at(int x, int y)
-{
-    if (y < 0 || y >= 30) return -1;
-    for (int t = 0; t < NTRK; t++) {
-        int cx = lv_track_x(t);
-        if (x >= cx - 8 && x < cx + 8) return t;
-    }
-    return -1;
-}
-static int lv_pat_open_at(int x, int y) { return y >= 0 && y < 30 && x >= 278 && x < 338; }
-static int lv_header_page_w(void) { return vg_text_width(lv_page_title(), VG_MED) + 24; }
+static int lv_header_page_w(void) { return vg_text_width(lv_page_title(), VG_MED) + 18; }
 static int lv_header_page_hit(int x, int y)
 {
-    return y >= 4 && y < 27 && x >= 52 && x < 52 + lv_header_page_w();
+    return y >= 0 && y < 18 && x >= 68 && x < 68 + lv_header_page_w();
 }
+static int lv_pat_open_at(int x, int y) { return y >= 0 && y < 18 && x >= 300 && x < 358; }
 static void lv_pat_row_rect(int i, int *x, int *y, int *w, int *h)
 {
     int col = i < 7 ? 0 : 1, row = i < 7 ? i : i - 7;
-    *x = 10 + col * 232; *y = PAT_Y0 + row * PAT_RH; *w = 224; *h = 22;
+    *x = 70 + col * 206; *y = PAT_Y0 + row * PAT_RH; *w = 198; *h = 21;
 }
+
+/* left rail: 8 section buttons (2 x 4) over 8 track buttons with dropdown arrows */
+static void lv_rail_sec_rect(int i, int *x, int *y, int *w, int *h)
+{
+    int c = i & 1, r = i >> 1;
+    *x = 2 + c * 29; *y = 4 + r * 23; *w = 27; *h = 21;
+}
+static void lv_rail_track_rect(int t, int *x, int *y, int *w, int *h)
+{
+    *x = 2; *y = 99 + t * 23; *w = 56; *h = 21;
+}
+static int lv_rail_sec_at(int x, int y)
+{
+    for (int i = 0; i < LV_NSEC; i++) {
+        int rx, ry, rw, rh; lv_rail_sec_rect(i, &rx, &ry, &rw, &rh);
+        if (x >= rx && x < rx + rw && y >= ry && y < ry + rh) return i;
+    }
+    return -1;
+}
+static int lv_rail_track_at(int x, int y, int *arrow)
+{
+    for (int t = 0; t < NTRK; t++) {
+        int rx, ry, rw, rh; lv_rail_track_rect(t, &rx, &ry, &rw, &rh);
+        if (x >= rx && x < rx + rw + 2 && y >= ry && y < ry + rh) {
+            if (arrow) *arrow = x >= rx + 40;
+            return t;
+        }
+    }
+    return -1;
+}
+
 /* PATCH (macro) page geometry */
 static int lv_cur_macro(void) { return (int)(lv_sub % NMACROS); }
 static macro_t *lv_macro_cur(void) { return &loom_macros[lv_cur_macro()]; }
 static void lv_macro_row_rect(int i, int *x, int *y, int *w, int *h)
 {
-    *x = 16; *y = 78 + i * 43; *w = 448; *h = 39;
+    *x = VX0 + 6; *y = VY0 + 56 + i * 46; *w = VW0 - 12; *h = 42;
 }
 static void lv_macro_src_rect(int *x, int *y, int *w, int *h)
 {
-    *x = 216; *y = 42; *w = 112; *h = 26;
+    *x = VX0 + 134; *y = VY0 + 22; *w = 86; *h = 24;
 }
 static void lv_macro_trk_rect(int i, int *x, int *y, int *w, int *h)
 {
     int rx, ry, rw, rh; lv_macro_row_rect(i, &rx, &ry, &rw, &rh);
-    *x = 48; *y = ry + 6; *w = 58; *h = 27;
+    *x = rx + 36; *y = ry + 7; *w = 50; *h = 27;
 }
 static void lv_macro_dest_rect(int i, int *x, int *y, int *w, int *h)
 {
     int rx, ry, rw, rh; lv_macro_row_rect(i, &rx, &ry, &rw, &rh);
-    *x = 122; *y = ry + 4; *w = 198; *h = 31;
+    *x = rx + 100; *y = ry + 5; *w = 174; *h = 31;
 }
-/* PERF (live FX) page geometry */
-static void lv_perf_fx_rect(int i, int *x, int *y, int *w, int *h)
+
+/* track dropdown modal geometry */
+#define TM_X 80
+#define TM_Y 56
+#define TM_W 320
+#define TM_H 212
+static void lv_tm_vol_rect(int *x, int *y, int *w, int *h) { *x = TM_X + 54; *y = TM_Y + 34; *w = TM_W - 112; *h = 18; }
+static void lv_tm_pan_rect(int *x, int *y, int *w, int *h) { *x = TM_X + 54; *y = TM_Y + 62; *w = TM_W - 112; *h = 18; }
+static void lv_tm_prev_rect(int *x, int *y, int *w, int *h) { *x = TM_X + 14; *y = TM_Y + 92; *w = 34; *h = 28; }
+static void lv_tm_next_rect(int *x, int *y, int *w, int *h) { *x = TM_X + TM_W - 48; *y = TM_Y + 92; *w = 34; *h = 28; }
+static void lv_tm_mute_rect(int *x, int *y, int *w, int *h) { *x = TM_X + 14; *y = TM_Y + 134; *w = 66; *h = 28; }
+static void lv_tm_solo_rect(int *x, int *y, int *w, int *h) { *x = TM_X + 86; *y = TM_Y + 134; *w = 66; *h = 28; }
+static void lv_tm_close_rect(int *x, int *y, int *w, int *h) { *x = TM_X + 158; *y = TM_Y + 134; *w = 148; *h = 28; }
+
+/* LIVE FX modal: 4 x 4 pad mirror of the 16 hardware pads */
+#define PM_X 92
+#define PM_Y 44
+#define PM_W 296
+#define PM_H 236
+static void lv_perf_pad_rect(int p, int *x, int *y, int *w, int *h)
 {
-    int col = i % 7, row = i / 7;
-    *x = 16 + col * 64; *y = 64 + row * 32; *w = 62; *h = 28;
+    int col = p & 3, row = (p >> 2) & 3;
+    *x = PM_X + 14 + col * 68; *y = PM_Y + 42 + row * 42; *w = 64; *h = 38;
 }
-static void lv_perf_mute_rect(int t, int *x, int *y, int *w, int *h)
+static void lv_perf_close_rect(int *x, int *y, int *w, int *h)
 {
-    *x = 25 + t * 54; *y = 150; *w = 52; *h = 28;
+    *x = PM_X + PM_W - 31; *y = PM_Y + 6; *w = 23; *h = 20;
 }
-static void lv_perf_reset_rect(int *x, int *y, int *w, int *h)
+static int lv_perf_pad_hit(int x, int y)
 {
-    *x = 380; *y = 42; *w = 82; *h = 24;
+    for (int p = 0; p < 16; p++) {
+        int rx, ry, rw, rh; lv_perf_pad_rect(p, &rx, &ry, &rw, &rh);
+        if (x >= rx && x < rx + rw && y >= ry && y < ry + rh) return p;
+    }
+    return -1;
 }
 
 /* transient navigation modal: the old persistent section + sub-page strips live here for 500 ms */
@@ -273,17 +382,45 @@ static void lv_nav_flash(void) { lv_nav_open = 1; lv_nav_auto = 1; lv_nav_t = fm
 static void lv_nav_manual(int on) { lv_nav_open = on ? 1 : 0; lv_nav_auto = 0; lv_nav_t = fm1_ms; }
 
 /* ---- page actions ---- */
+static void lv_open_perf_modal(void)
+{
+    if (lv_page != PG_PERF) {
+        lv_perf_prev_page = lv_page; lv_perf_prev_sub = lv_sub;
+    }
+    lv_perf_modal = 1; lv_perf_bank = 0;
+    lv_page = PG_PERF; lv_sub = 0;
+    lv_nav_open = 0; lv_nav_auto = 0; lv_track_modal = 0;
+}
+static void lv_close_perf_modal(void)
+{
+    if (!lv_perf_modal) return;
+    lv_perf_modal = 0;
+    lv_page = lv_perf_prev_page; lv_sub = lv_perf_prev_sub;
+    if (lv_page == PG_PERF) { lv_page = PG_START; lv_sub = 0; }
+}
+static void lv_track_modal_open(int t)
+{
+    if (t < 0) t = 0;
+    if (t >= NTRK) t = NTRK - 1;
+    song.sel = (uint8_t)t;
+    lv_track_modal = 1;
+    lv_nav_open = 0; lv_nav_auto = 0;
+}
+static void lv_track_modal_close(void) { lv_track_modal = 0; }
 static void lv_set_page(uint8_t p, uint8_t sub)
 {
+    if (p == PG_PERF) { lv_open_perf_modal(); return; }
     lv_page = p; lv_sub = sub;
     lv_nav_open = 0; lv_nav_auto = 0;
+    lv_track_modal = 0;
+    lv_perf_modal = 0;
     if (p == PG_PAT) lv_pat_list_sel = lv_pat_sel;
 }
 static void lv_tab_press(int tab)
 {
     if (tab < 0 || tab >= 6) return;
     uint8_t target = (uint8_t)(PG_SOUND + tab);
-    if (lv_page == target) lv_sub = (uint8_t)((lv_sub + 1u) % (uint32_t)lv_sub_count());
+    if (lv_page == target && !lv_perf_modal) lv_sub = (uint8_t)((lv_sub + 1u) % (uint32_t)lv_sub_count());
     else lv_set_page(target, 0);
     lv_nav_flash();
 }
@@ -291,6 +428,7 @@ static void lv_nav_choose_section(int i)
 {
     if (i < 0 || i >= LV_NSEC) return;
     uint8_t target = LV_NAV_PAGES[i];
+    if (target == PG_PERF) { lv_open_perf_modal(); return; }
     if (lv_page != target) lv_set_page(target, 0);
     lv_nav_manual(1);
 }
@@ -337,13 +475,87 @@ static void lv_macro_cycle_dest(int row)
     macro_dest_t *dst = &lv_macro_cur()->dest[lv_macro_line];
     dst->dest = (uint8_t)((dst->dest + 1u) % 15u);
 }
+static void lv_cycle_track_engine(int t, int dir)
+{
+    lv_select_track(t);
+    lv_cycle_engine(&trk[t], dir);
+    lv_toast2("ENGINE ", ENGINES[trk[t].eng_req % NENGINES]->name);
+}
+
+/* long-press secondary actions: K1-K6 / rail sections / soft keys */
+static void lv_long_action(int id)
+{
+    if (id >= VB_K1 && id < VB_K1 + 6) {
+        int sec = id - VB_K1;
+        switch (sec) {
+        case 0: lv_track_modal_open(song.sel); lv_toast("TRACK SETTINGS"); break;
+        case 1: TSEL->p[P_ESYNC] = (int16_t)!TSEL->p[P_ESYNC]; lv_toast(TSEL->p[P_ESYNC] ? "ENV SYNC ON" : "ENV SYNC OFF"); break;
+        case 2: TSEL->p[P_LSYNC] = TSEL->p[P_LSYNC] ? 0 : 5; lv_toast(TSEL->p[P_LSYNC] ? "LFO SYNC 1/4" : "LFO SYNC OFF"); break;
+        case 3: lv_set_page(PG_ARP, 3); lv_toast("ARP CHORD PROGRESSION"); break;
+        case 4: lv_open_perf_modal(); lv_toast("LIVE FX PADS"); break;
+        case 5: lv_open_pat(); lv_toast("PATTERNS"); break;
+        default: break;
+        }
+        return;
+    }
+    if (id >= VB_F1 && id < VB_F1 + 6) {
+        switch (id) {
+        case VB_F1: lv_set_page(PG_MIX, 1); lv_toast("MIX FX LEVELS"); break;
+        case VB_F2: lv_open_pat(); break;
+        case VB_F3: lv_cycle_track_engine(song.sel, -1); break;
+        case VB_F4: lv_cycle_track_engine(song.sel, 1); break;
+        case VB_F5: if (lv_store_load(0)) lv_toast("STATE LOADED"); else lv_toast("NO SAVED STATE"); break;
+        case VB_F6: lv_set_page(PG_GLOBAL, 1); lv_toast("GLOBAL SYSTEM"); break;
+        default: break;
+        }
+        return;
+    }
+    if (id >= 100 && id < 100 + LV_NSEC) {
+        int sec = id - 100;
+        if (sec < 6) { lv_long_action(VB_K1 + sec); return; }
+        if (sec == 6) { lv_set_page(PG_PATCH, (uint8_t)((lv_sub + 1u) % NMACROS)); lv_toast("PATCH MACROS"); }
+        if (sec == 7) lv_open_perf_modal();
+    }
+}
+static void lv_lp_track(int id)
+{
+    lv_lp_id = (uint8_t)id; lv_lp_fired = 0; lv_lp_t = fm1_ms;
+}
+static void lv_lp_release(int id)
+{
+    if (lv_lp_id == (uint8_t)id) { lv_lp_id = 0; lv_lp_fired = 0; }
+}
+static void lv_lp_poll(void)
+{
+    if (!lv_lp_id || lv_lp_fired) return;
+    if (fm1_ms - lv_lp_t >= 600u) {
+        lv_lp_fired = 1;
+        lv_long_action(lv_lp_id);
+    }
+}
 
 /* ---- knob descriptors ---- */
 enum {
     KK_TRACK = 1, KK_GLOBAL, KK_SC, KK_MASTER, KK_CLICK, KK_COUNTIN,
     KK_STEP_NOTE, KK_STEP_VEL, KK_STEP_CHANCE, KK_STEP_RATCH, KK_STEP_NUDGE,
-    KK_MACRO_VAL, KK_MACRO_TRK, KK_MACRO_DEST, KK_MACRO_AMT, KK_PERF_K
+    KK_MACRO_VAL, KK_MACRO_TRK, KK_MACRO_DEST, KK_MACRO_AMT, KK_PERF_K,
+    KK_SMP_SLICES, KK_SMP_SCRUB
 };
+static uint32_t lv_smp_part(void)
+{
+    uint32_t pi = (uint32_t)(TSEL - trk);
+    return pi < NPART ? pi : 0u;
+}
+static void lv_smp_set_slices(int n)
+{
+    uint32_t pi = lv_smp_part();
+    smp_ui_t *u = &smp_ui[pi];
+    n = lv_clamp(n, 1, (int)SMP_UI_SLICES);
+    u->nsl = (uint8_t)n;
+    for (uint32_t i = 0; i <= SMP_UI_SLICES; i++)
+        u->cut[i] = (uint16_t)(i == 0 ? 0 : (int)i >= n ? 65535 : (uint32_t)i * 65535u / (uint32_t)n);
+    smp_ui_sanitize(u);
+}
 typedef struct {
     uint8_t kind;
     uint16_t id;
@@ -498,6 +710,19 @@ static void lv_knob_custom(lv_knob_t *k, int kind, int arg)
             k->min = 0; k->max = 100; k->norm = v / 100.0f;
         }
         k->val = v;
+    } else if (kind == KK_SMP_SLICES) {
+        smp_ui_t *u = &smp_ui[lv_smp_part()];
+        k->label = "SLICES";
+        int v = lv_clamp((int)u->nsl, 1, (int)SMP_UI_SLICES);
+        vg_itoa(v, k->value);
+        k->min = 1; k->max = (int)SMP_UI_SLICES; k->val = v; k->norm = (float)(v - 1) / (float)(SMP_UI_SLICES - 1u);
+    } else if (kind == KK_SMP_SCRUB) {
+        smp_ui_t *u = &smp_ui[lv_smp_part()];
+        k->label = "SCRUB";
+        int v = lv_clamp((int)u->scrub, 0, 100);
+        vg_itoa(v, k->value);
+        lv_str_cpy(k->unit, sizeof k->unit, "%");
+        k->min = 0; k->max = 100; k->val = v; k->norm = v / 100.0f;
     }
 }
 static void lv_get_knobs(lv_knob_t k[4])
@@ -514,9 +739,15 @@ static void lv_get_knobs(lv_knob_t k[4])
         } else if (lv_sub == 2) {
             static const uint16_t IDs[4] = {P_VOICE, P_GLIDE, P_GLMODE, P_PRIO};
             for (int i = 0; i < 4; i++) lv_knob_param(&k[i], KK_TRACK, IDs[i]);
-        } else {
+        } else if (lv_sub == 3) {
             static const uint16_t IDs[4] = {P_ALLOC, P_DETUNE, P_SPRD, P_FTYPE};
             for (int i = 0; i < 4; i++) lv_knob_param(&k[i], KK_TRACK, IDs[i]);
+        } else {
+            /* unified SAMPLER waveform page: MODE / SLICES / SCRUB / SPEED */
+            lv_knob_param(&k[0], KK_TRACK, P_E1);
+            lv_knob_custom(&k[1], KK_SMP_SLICES, 0);
+            lv_knob_custom(&k[2], KK_SMP_SCRUB, 0);
+            lv_knob_param(&k[3], KK_TRACK, P_E3);
         }
         break;
     case PG_ENV:
@@ -613,8 +844,10 @@ static void lv_get_knobs(lv_knob_t k[4])
         for (int i = 0; i < 4; i++) lv_knob_custom(&k[i], KK_PERF_K, i);
         break;
     case PG_MIX: {
-        static const uint16_t IDs[4] = {P_LEVEL, P_PAN, P_REV, P_DLY};
-        for (int i = 0; i < 4; i++) lv_knob_param(&k[i], KK_TRACK, IDs[i]);
+        static const uint16_t IDS0[4] = {P_LEVEL, P_PAN, P_REV, P_DLY};
+        static const uint16_t IDS1[4] = {P_DUCK, P_CHOR, P_DLY, P_REV};
+        const uint16_t *ids = (lv_sub & 1) ? IDS1 : IDS0;
+        for (int i = 0; i < 4; i++) lv_knob_param(&k[i], KK_TRACK, ids[i]);
         break; }
     case PG_GLOBAL:
         if (lv_sub == 0) {
@@ -718,6 +951,14 @@ static void lv_knob_set_value(int i, int v)
     case KK_PERF_K:
         lv_perf_k_set((int)q->id, v);
         break;
+    case KK_SMP_SLICES:
+        lv_smp_set_slices(v);
+        break;
+    case KK_SMP_SCRUB: {
+        smp_ui_t *u = &smp_ui[lv_smp_part()];
+        u->scrub = (uint8_t)lv_clamp(v, 0, 100);
+        u->scrub_hold = 70;
+        break; }
     default: break;
     }
 }
@@ -754,6 +995,8 @@ static void lv_knob_turn(int i, int steps)
     case KK_PERF_K:
         nv = q->val + steps * ((q->id == 0) ? (lv_shift ? 1 : 4) : (lv_shift ? 1 : 2));
         break;
+    case KK_SMP_SLICES: nv = q->val + steps; break;
+    case KK_SMP_SCRUB: nv = q->val + steps * (lv_shift ? 1 : 2); break;
     default: break;
     }
     lv_knob_set_value(i, nv);
@@ -776,6 +1019,8 @@ static void lv_knob_reset(int i)
     else if (q->kind == KK_MACRO_DEST) lv_knob_set_value(i, 0);
     else if (q->kind == KK_MACRO_AMT) lv_knob_set_value(i, 0);
     else if (q->kind == KK_PERF_K) lv_knob_set_value(i, q->id == 3 ? 100 : 0);
+    else if (q->kind == KK_SMP_SLICES) lv_knob_set_value(i, 8);
+    else if (q->kind == KK_SMP_SCRUB) lv_knob_set_value(i, 0);
 }
 
 /* ---- step editing ---- */
@@ -829,34 +1074,55 @@ static void lv_draw_header(void)
 {
     char b[24];
     uint32_t pc = lv_page_col();
-    vg_text("LOOM", 12, 7, VG_MED, UACC, VG_LEFT);
     int bw = lv_header_page_w();
-    vg_round(52, 4, bw, 22, 6, lv_nav_open ? UCELL2 : UCELL);
-    vg_text(lv_page_title(), 60, 7, VG_MED, pc, VG_LEFT);
-    vg_tri(52 + bw - 13, 12, 52 + bw - 8, 18, 52 + bw - 3, 12, pc);
+    vg_round(66, 1, bw, 16, 4, lv_nav_open ? UCELL2 : UCELL);
+    vg_text(lv_page_title(), 72, 1, VG_MED, pc, VG_LEFT);
+    vg_tri(66 + bw - 11, 6, 66 + bw - 7, 11, 66 + bw - 3, 6, pc);
+    b[0] = 'P'; vg_itoa((int)(lv_pat_sel % NPATTERNS) + 1, b + 1);
+    vg_round(300, 1, 58, 16, 4, (lv_page == PG_PAT) ? UCELL2 : UCELL);
+    vg_text(b, 307, 1, VG_MED, (lv_page == PG_PAT) ? pc : UDIM, VG_LEFT);
+    if (lv_perf_modal) vg_text("FX PAD", 372, 2, VG_SMALL, LV_PERF_RGB, VG_LEFT);
+    vg_itoa(song.g[G_BPM], b);
+    vg_text(b, 452, 1, VG_MED, UDIM, VG_RIGHT);
+    if (song.playing) vg_tri(458, 4, 469, 9, 458, 14, UGREEN);
+    else vg_rect(458, 5, 10, 9, UMUTED);
+}
+
+static void lv_draw_rail(void)
+{
+    vg_rect(0, 0, RAIL_W, VY1 + 2, 0x0E1220);
+    vg_rect(RAIL_W - 1, 0, 1, VY1 + 2, USEP);
+    int active_sec = -1;
+    for (int i = 0; i < LV_NSEC; i++) {
+        if (LV_NAV_PAGES[i] == lv_page) active_sec = i;
+    }
+    if (lv_track_modal) {
+        int am = lv_page == PG_MIX ? -1 : active_sec;
+        active_sec = am;
+    }
+    for (int i = 0; i < LV_NSEC; i++) {
+        int x, y, w, h; lv_rail_sec_rect(i, &x, &y, &w, &h);
+        int on = i == active_sec;
+        vg_round(x, y, w, h, 4, on ? LV_NAV_RGB[i] : UCELL);
+        vg_text(LV_RAIL_NAMES[i], x + w / 2, y + 3, VG_BOLD, on ? 0x111214 : UDIM, VG_CENTER);
+    }
     for (int t = 0; t < NTRK; t++) {
+        int x, y, w, h; lv_rail_track_rect(t, &x, &y, &w, &h);
+        int on = t == (int)song.sel, mu = trk[t].p[P_MUTE] != 0;
+        uint32_t tc = LV_TRK_RGB[t], ec = lv_eng_col(lv_eng_of(t));
+        vg_round(x, y, w, h, 4, on ? UCELL2 : UCELL);
+        if (on) vg_frame(x, y, w, h, 1, tc);
         char l[2];
         if (t == NPART) { l[0] = 'D'; l[1] = 0; } else { l[0] = (char)('1' + t); l[1] = 0; }
-        int on = t == song.sel;
-        int mu = trk[t].p[P_MUTE] != 0;
-        uint32_t c = mu ? URED : LV_TRK_RGB[t];
-        if (!on && !mu) c = vg_mix(UBG, c, 0.5f);
-        int x = lv_track_x(t);
-        vg_text(l, x, 7, VG_MED, c, VG_CENTER);
-        if (on) vg_rect(x - 4, 25, 8, 2, LV_TRK_RGB[t]);
-        if (mu) vg_rect(x - 4, 15, 8, 2, URED);
+        vg_text(l, x + 10, y + 2, VG_MED, mu ? URED : ec, VG_CENTER);
+        if (mu) vg_rect(x + 4, y + 9, 2, 3, URED);
+        vg_text(lv_eng_short(lv_eng_of(t)), x + 30, y + 5, VG_SMALL, mu ? UMUTED : UDIM, VG_CENTER);
+        vg_tri(x + 47, y + 8, x + 51, y + 13, x + 55, y + 8, on ? ec : UDIM);
     }
-    b[0] = 'P'; vg_itoa((int)(lv_pat_sel % NPATTERNS) + 1, b + 1);
-    vg_text(b, 282, 7, VG_MED, (lv_page == PG_PAT) ? pc : UDIM, VG_LEFT);
-    vg_itoa(song.g[G_BPM], b);
-    vg_text(b, 420, 7, VG_MED, UDIM, VG_RIGHT);
-    if (song.playing) vg_tri(432, 9, 444, 16, 432, 23, UGREEN);
-    else vg_rect(432, 10, 11, 11, UMUTED);
-    vg_rect(10, 30, 460, 1, USEP);
 }
 
 /* transient navigation popup: sections row + sub-page row; vanishes 500 ms after a K-key press,
-   stays until a choice / outside tap when opened by tapping the header title */
+   stays until a choice / outside tap when opened by tapping the title chip */
 static void lv_draw_nav_popup(void)
 {
     if (!lv_nav_open) return;
@@ -883,10 +1149,11 @@ static void lv_draw_nav_popup(void)
 static void lv_draw_meters(const lv_knob_t k[4], uint32_t col)
 {
     vg_round(VX0, VY0, VW0, VH0, 8, UCELL);
+    int colw = VW0 / 4;
     for (int i = 0; i < 4; i++) {
-        int cx = 10 + i * 115 + 57;
-        if (k[i].label && k[i].label[0]) vg_text(k[i].label, cx, 44, VG_MED, UDIM, VG_CENTER);
-        int x = 10 + i * 115 + 18, w = 78, y = 67, h = 136;
+        int cx = VX0 + i * colw + colw / 2;
+        if (k[i].label && k[i].label[0]) vg_text(k[i].label, cx, VY0 + 8, VG_MED, UDIM, VG_CENTER);
+        int x = VX0 + i * colw + (colw - 64) / 2, w = 64, y = VY0 + 32, h = VH0 - 52;
         int fh = (int)(k[i].norm * (float)h + 0.5f);
         if (fh < 0) fh = 0; if (fh > h) fh = h;
         int fx = x, fy = y + h - fh, fw = w, fhh = fh;
@@ -912,7 +1179,7 @@ static void lv_draw_env_graph(void)
     int d = lv_sub == 0 ? P_DEC : P_FDEC;
     int s = lv_sub == 0 ? P_SUS : P_FSUS;
     int r = lv_sub == 0 ? P_REL : P_FREL;
-    float x0 = 24, y0 = 204, h = 146, w = 432;
+    float x0 = VX0 + 18, y0 = VY1 - 16, h = VH0 - 44, w = VW0 - 36;
     float ta = (float)lv_clamp(p[a], 0, 127) / 127.0f;
     float td = (float)lv_clamp(p[d], 0, 127) / 127.0f;
     float sv = (float)lv_clamp(p[s], 0, 127) / 127.0f;
@@ -921,7 +1188,8 @@ static void lv_draw_env_graph(void)
     float xa = x0 + ta * k, xd = xa + td * k, xs = xd + 0.35f * k, xr = xs + tr * k;
     uint32_t col = LV_KEY_RGB[1];
     vg_round(VX0, VY0, VW0, VH0, 8, UCELL);
-    vg_line(18, y0, 462, y0, 1.2f, USEP);
+    vg_text(lv_sub == 0 ? "AMP ENVELOPE" : "FILTER ENVELOPE", VX0 + 12, VY0 + 8, VG_SMALL, UDIM, VG_LEFT);
+    vg_line(x0, y0, x0 + w, y0, 1.2f, USEP);
     vg_line(x0, y0, xa, y0 - h, 3.4f, col);
     vg_line(xa, y0 - h, xd, y0 - h * sv, 3.4f, col);
     vg_line(xd, y0 - h * sv, xs, y0 - h * sv, 3.4f, col);
@@ -934,13 +1202,15 @@ static void lv_draw_lfo_graph(void)
 {
     uint32_t col = LV_KEY_RGB[2];
     vg_round(VX0, VY0, VW0, VH0, 8, UCELL);
+    vg_text("LFO WAVE", VX0 + 12, VY0 + 8, VG_SMALL, UDIM, VG_LEFT);
     int wave = TSEL->p[P_LWAVE];
     float ph = (float)(TSEL->p[P_LPHASE] & 127) / 127.0f;
-    float yc = 127.0f, amp = 62.0f;
-    vg_line(16, yc, 464, yc, 1.2f, USEP);
-    float px = 16, py = yc;
-    for (int x = 16; x <= 464; x += 2) {
-        float t = (float)(x - 16) / 448.0f;
+    int xa = VX0 + 12, xb = VX0 + VW0 - 12;
+    float yc = (float)(VY0 + VH0 / 2 + 4), amp = (float)(VH0 / 2 - 26);
+    vg_line((float)xa, yc, (float)xb, yc, 1.2f, USEP);
+    float px = (float)xa, py = yc;
+    for (int x = xa; x <= xb; x += 2) {
+        float t = (float)(x - xa) / (float)(xb - xa);
         float a = t * 2.0f + ph; a -= (int)a;
         float y;
         if (wave == 1) { float s = a < 0.5f ? a * 4.0f - 1.0f : 3.0f - a * 4.0f; y = s; }
@@ -956,8 +1226,11 @@ static void lv_draw_lfo_graph(void)
 
 static void lv_grid_geom(int *x0, int *y0, int *cw, int *ch, int *rows)
 {
-    if (drum_track(TSEL)) { *x0 = 48; *y0 = 42; *cw = 26; *ch = 21; *rows = 8; }
-    else { *x0 = 16; *y0 = 42; *cw = 28; *ch = 42; *rows = 4; }
+    if (drum_track(TSEL)) {
+        *x0 = VX0 + 32; *y0 = VY0 + 14; *cw = (VW0 - 38) / 16; *ch = (VH0 - 22) / 8; *rows = 8;
+    } else {
+        *x0 = VX0 + 8; *y0 = VY0 + 14; *cw = (VW0 - 16) / 16; *ch = (VH0 - 22) / 4; *rows = 4;
+    }
 }
 static int lv_grid_hit(int x, int y, int *idx, int *lane)
 {
@@ -979,7 +1252,7 @@ static void lv_draw_seq_grid(void)
     track_t *t = TSEL;
     int x0, y0, cw, ch, rows;
     lv_grid_geom(&x0, &y0, &cw, &ch, &rows);
-    uint32_t tcol = LV_TRK_RGB[song.sel % NTRK];
+    uint32_t tcol = lv_eng_col(lv_eng_of((int)song.sel));
     int drum = drum_track(t);
     int bank = drum ? (lv_cursor / 16) * 16 : 0;
     int play_idx = (int)(t->seq_idx % NSTEP);
@@ -987,7 +1260,7 @@ static void lv_draw_seq_grid(void)
     for (int r = 0; r < rows; r++) {
         if (drum) {
             static const char *const AB[8] = {"BD", "SD", "CP", "CH", "OH", "TM", "RS", "CB"};
-            vg_text(AB[r], 14, y0 + r * ch + 3, VG_SMALL, lv_drum_lane == r ? tcol : UDIM, VG_LEFT);
+            vg_text(AB[r], VX0 + 8, y0 + r * ch + 3, VG_SMALL, lv_drum_lane == r ? tcol : UDIM, VG_LEFT);
         }
         for (int c = 0; c < 16; c++) {
             int idx = drum ? bank + c : r * 16 + c;
@@ -1015,8 +1288,8 @@ static void lv_draw_seq_grid(void)
 
 static void lv_draw_pat_list(void)
 {
-    vg_text("FACTORY PATTERNS", 16, 44, VG_MED, LV_KEY_RGB[5], VG_LEFT);
-    vg_text("A/DATA: select · ENTER: load", 464, 47, VG_SMALL, UDIM, VG_RIGHT);
+    vg_text("FACTORY PATTERNS", VX0 + 8, VY0 + 6, VG_MED, LV_KEY_RGB[5], VG_LEFT);
+    vg_text("A/DATA: select · ENTER: load", VX0 + VW0 - 8, VY0 + 9, VG_SMALL, UDIM, VG_RIGHT);
     for (int i = 0; i < (int)NPATTERNS && i < 14; i++) {
         int x, y, w, h; lv_pat_row_rect(i, &x, &y, &w, &h);
         int on = i == (int)lv_pat_list_sel;
@@ -1026,12 +1299,203 @@ static void lv_draw_pat_list(void)
         b[1] = (char)('0' + (i + 1) % 10);
         b[2] = ' '; b[3] = 0;
         lv_str_cat(b, sizeof b, PATTERNS[i].name);
-        vg_text(b, x + 12, y + 4, VG_MED, on ? 0x111214 : UFG, VG_LEFT);
+        vg_text(b, x + 10, y + 3, VG_MED, on ? 0x111214 : UFG, VG_LEFT);
     }
-    vg_text("tap again to load · F2 / RETURN: back", 240, 262, VG_SMALL, UDIM, VG_CENTER);
+    vg_text("tap again to load · F2 / RETURN: back", VCX, VY1 - 16, VG_SMALL, UDIM, VG_CENTER);
 }
 
-/* ---- FM-1 FX visualisations, adapted to the 460 x 84 VIBE graph strip ---- */
+/* ---- sampler waveform helpers (shared by the drawing and touch code) ---- */
+static void lv_smp_wave_rect(int *x, int *y, int *w, int *h)
+{
+    *x = VX0 + 10; *y = VY0 + 42; *w = VW0 - 20; *h = 112;
+}
+static void lv_smp_zoom_rect(int *x, int *y, int *w, int *h)
+{
+    *x = VX0 + VW0 - 82; *y = VY0 + 19; *w = 72; *h = 17;
+}
+static uint32_t lv_smp_view_span(void)
+{
+    uint32_t z = smp_ui[lv_smp_part()].zoom;
+    if (z < 16u) z = 16u;
+    if (z > 256u) z = 256u;
+    uint32_t span = (65535u * 16u) / z;
+    if (span < 4095u) span = 4095u;
+    if (span > 65535u) span = 65535u;
+    return span;
+}
+static uint32_t lv_smp_view_start(void)
+{
+    uint32_t span = lv_smp_view_span();
+    uint32_t view = smp_ui[lv_smp_part()].view;
+    if (view > 65535u - span) view = 65535u - span;
+    return view;
+}
+static int lv_smp_norm_x(uint32_t norm, uint32_t view, uint32_t span)
+{
+    int wx, wy, ww, wh; lv_smp_wave_rect(&wx, &wy, &ww, &wh);
+    if (norm <= view) return wx;
+    if (norm >= view + span) return wx + ww - 1;
+    return wx + (int)(((uint64_t)(norm - view) * (uint32_t)(ww - 1)) / span);
+}
+static uint32_t lv_smp_x_norm(int x)
+{
+    int wx, wy, ww, wh; lv_smp_wave_rect(&wx, &wy, &ww, &wh);
+    uint32_t span = lv_smp_view_span(), view = lv_smp_view_start();
+    if (x <= wx) return view;
+    if (x >= wx + ww - 1) return view + span;
+    return view + (uint32_t)(((uint64_t)(x - wx) * span) / (uint32_t)(ww - 1));
+}
+static uint32_t lv_smp_show_zone(void)
+{
+    uint32_t si = (uint32_t)TSEL->p[P_E0] % SMP_NALL;
+    if (lv_is_chop_mode()) return smp_zone_first(si);
+    return smp_zone_for_note(si, 60u);
+}
+static int32_t lv_wave_zi = -2;
+static int16_t lv_wave_mn[128], lv_wave_mx[128];
+static void lv_wave_load(uint32_t zi)
+{
+    if (lv_wave_zi == (int32_t)zi) return;
+    lv_wave_zi = (int32_t)zi;
+    for (int i = 0; i < 128; i++) { lv_wave_mn[i] = 0; lv_wave_mx[i] = 0; }
+    if (zi == 0xFFFFu) return;
+    const smp_zone_t *z = smp_zone(zi);
+    if (!z || !z->n) return;
+    for (int i = 0; i < 128; i++) { lv_wave_mn[i] = 32767; lv_wave_mx[i] = -32768; }
+    int32_t pred = 0, idx = 0;
+    for (uint32_t pos = 0; pos < z->n; pos++) {
+        uint32_t b = SMP_DATA[z->off + (pos >> 1)];
+        uint32_t code = (pos & 1u) ? (b >> 4) : (b & 15u);
+        int32_t step = IMA_STEP[(uint32_t)idx <= 88u ? (uint32_t)idx : 88u], vd = step >> 3;
+        if (code & 4u) vd += step;
+        if (code & 2u) vd += step >> 1;
+        if (code & 1u) vd += step >> 2;
+        pred = lv_clamp(pred + ((code & 8u) ? -vd : vd), -32768, 32767);
+        idx = lv_clamp(idx + IMA_IDX[code & 7u], 0, 88);
+        uint32_t bi = (uint32_t)(((uint64_t)pos << 7) / z->n);
+        if (bi >= 128u) bi = 127u;
+        int16_t v = (int16_t)pred;
+        if (v < lv_wave_mn[bi]) lv_wave_mn[bi] = v;
+        if (v > lv_wave_mx[bi]) lv_wave_mx[bi] = v;
+    }
+    for (int i = 0; i < 128; i++) if (lv_wave_mn[i] == 32767) { lv_wave_mn[i] = 0; lv_wave_mx[i] = 0; }
+}
+
+static void lv_draw_sampler_ui(void)
+{
+    uint32_t pi = lv_smp_part();
+    smp_ui_t *u = &smp_ui[pi];
+    uint32_t si = (uint32_t)TSEL->p[P_E0] % SMP_NALL;
+    uint32_t mode = (uint32_t)lv_clamp(TSEL->p[P_E1], 0, SMP_NMODE - 1);
+    uint32_t ecol = lv_eng_col(ENGI_SAMPLE);
+    uint32_t col = LV_KEY_RGB[0];
+    vg_round(VX0, VY0, VW0, VH0, 8, UCELL);
+    vg_text("SAMPLER", VX0 + 10, VY0 + 4, VG_MED, ecol, VG_LEFT);
+    vg_text(SMP_ALL_NAMES[si % SMP_NALL], VX0 + 86, VY0 + 4, VG_MED, UFG, VG_LEFT);
+    vg_text(N_SMP_MODE[mode % SMP_NMODE], VX0 + VW0 - 10, VY0 + 4, VG_MED, col, VG_RIGHT);
+    vg_text("DRAG HANDLES · PINCH ZOOM", VX0 + 10, VY0 + 22, VG_SMALL, UMUTED, VG_LEFT);
+    int zx, zy, zw, zh; lv_smp_zoom_rect(&zx, &zy, &zw, &zh);
+    vg_round(zx, zy, zw, zh, 4, UCELL2);
+    {
+        int zz = lv_clamp((int)(u->zoom + 8u) / 16, 1, 16);
+        char zb[16]; zb[0] = 0; lv_str_cat(zb, sizeof zb, "ZOOM "); char t[6]; vg_itoa(zz, t); lv_str_cat(zb, sizeof zb, t); lv_str_cat(zb, sizeof zb, "x");
+        vg_text(zb, zx + zw / 2, zy + 2, VG_SMALL, UFG, VG_CENTER);
+    }
+    int wx, wy, ww, wh; lv_smp_wave_rect(&wx, &wy, &ww, &wh);
+    vg_round(wx, wy, ww, wh, 6, UTROUGH);
+    uint32_t view = lv_smp_view_start(), span = lv_smp_view_span();
+    uint32_t t0 = (uint32_t)lv_clamp(TSEL->p[P_E5], 0, 100) * 65535u / 100u;
+    uint32_t t1 = (uint32_t)lv_clamp(TSEL->p[P_E6], 0, 100) * 65535u / 100u;
+    if (t1 <= t0) t1 = 65535u;
+    uint32_t zi = lv_smp_show_zone();
+    lv_wave_load(zi);
+    int mid = wy + wh / 2;
+    vg_line((float)wx, (float)mid, (float)(wx + ww - 1), (float)mid, 1.0f, USEP);
+    uint32_t cols = 128u;
+    int bw = (ww - 2) / (int)cols;
+    if (bw < 1) bw = 1;
+    for (uint32_t c = 0; c < cols; c++) {
+        uint32_t n0 = view + (uint32_t)(((uint64_t)c * span) / cols);
+        uint32_t n1 = view + (uint32_t)(((uint64_t)(c + 1u) * span) / cols);
+        int b0 = (int)(((uint64_t)n0 * 128u) >> 16);
+        int b1 = (int)(((uint64_t)n1 * 128u) >> 16);
+        if (b0 > 127) b0 = 127;
+        if (b1 <= b0) b1 = b0 + 1;
+        if (b1 > 128) b1 = 128;
+        int16_t mn = 32767, mx = -32768;
+        for (int b = b0; b < b1; b++) {
+            if (lv_wave_mn[b] < mn) mn = lv_wave_mn[b];
+            if (lv_wave_mx[b] > mx) mx = lv_wave_mx[b];
+        }
+        if (mn == 32767) { mn = 0; mx = 0; }
+        int y0 = mid - (int)((int32_t)mx * ((wh / 2 - 9)) / 32768);
+        int y1 = mid - (int)((int32_t)mn * ((wh / 2 - 9)) / 32768);
+        int hh = y1 - y0; if (hh < 1) hh = 1;
+        if (y0 < wy) y0 = wy; if (y0 + hh > wy + wh) hh = wy + wh - y0;
+        uint32_t bc = (n1 > t0 && n0 < t1) ? ecol : vg_mix(UBG, ecol, 0.34f);
+        int xx = wx + 1 + (int)c * bw;
+        vg_rect(xx, y0, bw > 1 ? bw - 1 : 1, hh, bc);
+    }
+    /* dim regions outside trim */
+    int x0 = lv_smp_norm_x(t0, view, span), x1 = lv_smp_norm_x(t1, view, span);
+    if (t0 > view) {
+        int lw = x0 - wx > 0 ? lv_clamp(x0 - wx, 0, ww) : 0;
+        if (lw > 0) vg_rect_a(wx, wy, lw, wh, 0x000000, 0.48f);
+    }
+    if (t1 < view + span) {
+        int rx = lv_clamp(x1 - wx, 0, ww);
+        if (rx < ww) vg_rect_a(wx + rx, wy, ww - rx, wh, 0x000000, 0.48f);
+    }
+    /* slice markers + drag handles (cyan) */
+    int ns = lv_clamp((int)u->nsl, 1, (int)SMP_UI_SLICES);
+    for (int i = 1; i < ns; i++) {
+        uint32_t cut = u->cut[i];
+        if (cut < view || cut > view + span) continue;
+        int sx = lv_smp_norm_x(cut, view, span);
+        vg_line((float)sx, (float)wy, (float)sx, (float)(wy + wh), 1.6f, 0x00D2FF);
+        vg_round(sx - 4, wy + wh - 9, 8, 8, 2, 0x00D2FF);
+        vg_frame(sx - 4, wy + wh - 9, 8, 8, 1, 0xFFFFFF);
+    }
+    /* trim handles (yellow) */
+    if (t0 >= view && t0 <= view + span) {
+        vg_line((float)x0, (float)wy, (float)x0, (float)(wy + wh), 3.0f, UYELLOW);
+        vg_tri((float)(x0 - 5), (float)wy, (float)(x0 + 5), (float)wy, (float)x0, (float)(wy + 8), UYELLOW);
+    }
+    if (t1 >= view && t1 <= view + span) {
+        vg_line((float)x1, (float)wy, (float)x1, (float)(wy + wh), 3.0f, UYELLOW);
+        vg_tri((float)(x1 - 5), (float)wy, (float)(x1 + 5), (float)wy, (float)x1, (float)(wy + 8), UYELLOW);
+    }
+    /* scrub playhead handle (SCRUB mode) */
+    if (mode == SMP_SCRUB) {
+        uint32_t sp = (uint32_t)lv_clamp((int)u->scrub, 0, 100);
+        uint32_t sn = t0 + (uint32_t)(((uint64_t)(t1 - t0) * sp) / 100u);
+        int hx = lv_smp_norm_x(sn, view, span);
+        if (hx < wx + 8) hx = wx + 8;
+        if (hx > wx + ww - 9) hx = wx + ww - 9;
+        int hy = wy + wh - 12;
+        vg_line((float)hx, (float)wy, (float)hx, (float)(wy + wh), 1.6f, 0xFFFFFF);
+        vg_circle((float)hx, (float)hy, 7.5f, 0xFFFFFF);
+        vg_circle((float)hx, (float)hy, 5.0f, col);
+    }
+    vg_frame(wx, wy, ww, wh, 1, USEP);
+    /* footer: values + hints */
+    {
+        char b[48], t[8]; b[0] = 0;
+        lv_str_cat(b, sizeof b, "TRIM "); vg_itoa(TSEL->p[P_E5], t); lv_str_cat(b, sizeof b, t);
+        lv_str_cat(b, sizeof b, "-"); vg_itoa(TSEL->p[P_E6], t); lv_str_cat(b, sizeof b, t); lv_str_cat(b, sizeof b, "%");
+        lv_str_cat(b, sizeof b, "  SLICES "); vg_itoa(ns, t); lv_str_cat(b, sizeof b, t);
+        lv_str_cat(b, sizeof b, "  SCRUB "); vg_itoa(u->scrub, t); lv_str_cat(b, sizeof b, t); lv_str_cat(b, sizeof b, "%");
+        vg_text(b, VX0 + 10, VY0 + 160, VG_SMALL, UFG, VG_LEFT);
+        vg_text(lv_is_chop_mode() ? "KEYS: SLICE" : "KEYS: PITCH",
+                VX0 + VW0 - 10, VY0 + 160, VG_SMALL, UDIM, VG_RIGHT);
+        vg_text("DRAG TRIM / SLICE / SCRUB HANDLES · PAN BODY · PINCH ZOOM",
+                VCX, VY0 + 180, VG_SMALL, UMUTED, VG_CENTER);
+        vg_text(lv_is_chop_mode() ? "PADS PLAY SLICES 1-16" : "PADS PLAY SLICE NOTES · ARP: A STRUM / B PROB",
+                VCX, VY0 + 198, VG_SMALL, UMUTED, VG_CENTER);
+    }
+}
+
+/* ---- FM-1 FX visualisations, adapted to the 410 x 218 visual cell ---- */
 static uint32_t lv_rgb(int r, int g, int b)
 {
     r = lv_clamp(r, 0, 255); g = lv_clamp(g, 0, 255); b = lv_clamp(b, 0, 255);
@@ -1075,9 +1539,10 @@ static void lv_draw_fx_reverb(void)
     uint32_t col = lv_tone_rgb(BASE[rtype], tone);
     uint32_t dim_col = lv_tone_rgb(BASE[rtype], -50);
     uint32_t dark_fill = lv_tone_rgb(BASE[rtype], -60);
-    const int32_t xc = 240, y_floor = 206;
-    const int32_t r_cave = 72 + (size * 142) / 127;      /* 72 .. 214 */
-    const int32_t h_cave = 40 + (size * 116) / 127;      /* 40 .. 156 */
+    const int32_t xc = VCX, y_floor = VY1 - 12;
+    const int32_t r_cave = 64 + (size * 136) / 127;
+    const int32_t h_cave = 32 + (size * 108) / 127;
+    const int32_t y_min = VY0 + 16;
     vg_round(VX0, VY0, VW0, VH0, 8, UCELL);
     int32_t prev_x = xc - r_cave, prev_y = y_floor;
     for (int32_t x = xc - r_cave; x <= xc + r_cave; x += 2) {
@@ -1086,18 +1551,18 @@ static void lv_draw_fx_reverb(void)
         int32_t arch_h = (int32_t)lv_isqrt_u32((uint32_t)num) * h_cave / r_cave;
         int32_t rough = ((((x * 37) ^ 0x55) & 7) - 3) * 3 / 4;
         int32_t y_roof = y_floor - arch_h + rough;
-        if (y_roof < 44) y_roof = 44;
+        if (y_roof < y_min) y_roof = y_min;
         if (y_roof > y_floor) y_roof = y_floor;
         if (y_floor > y_roof) vg_rect(x, y_roof, 2, y_floor - y_roof, dark_fill);
         if (x > xc - r_cave) vg_line((float)prev_x, (float)prev_y, (float)x, (float)y_roof, 3.0f, col);
         prev_x = x; prev_y = y_roof;
     }
-    vg_line((float)(xc - r_cave - 6), (float)y_floor, (float)(xc + r_cave + 6), (float)y_floor, 2.2f, dim_col);
+    vg_line((float)(xc - r_cave - 4), (float)y_floor, (float)(xc + r_cave + 4), (float)y_floor, 2.2f, dim_col);
     for (int32_t rx = xc - r_cave + 14; rx <= xc + r_cave - 14; rx += 26) {
         vg_line((float)(rx - 4), (float)y_floor, (float)rx, (float)(y_floor - 4), 1.8f, dim_col);
         vg_line((float)rx, (float)(y_floor - 4), (float)(rx + 4), (float)y_floor, 1.8f, dim_col);
     }
-    int32_t nstals = 2 + (damp * 12) / 127;
+    int32_t nstals = 2 + (damp * 11) / 127;
     int32_t span = (r_cave * 15) / 10;
     int32_t step = span / (nstals + 1);
     for (int32_t s = 0; s < nstals; s++) {
@@ -1106,7 +1571,7 @@ static void lv_draw_fx_reverb(void)
         if (num < 0) num = 0;
         int32_t arch_h = (int32_t)lv_isqrt_u32((uint32_t)num) * h_cave / r_cave;
         int32_t sy = y_floor - arch_h;
-        if (sy < 48) sy = 48;
+        if (sy < y_min + 6) sy = y_min + 6;
         int32_t slen = 10 + ((s * 7 + 13) % 16);
         if (sy + slen > y_floor - 4) slen = y_floor - 4 - sy;
         if (slen < 3) slen = 3;
@@ -1123,7 +1588,7 @@ static void lv_draw_fx_reverb(void)
             int32_t kx = xc + (CX_OFF[k] * r_cave) / 60;
             int32_t ky = y_floor - h_cave + CY_OFF[k] * 2;
             if (ky >= y_floor - 4) ky = y_floor - 6;
-            if (ky < 50) ky = 50;
+            if (ky < y_min + 2) ky = y_min + 2;
             uint32_t tw = (frame / 4u + (uint32_t)k * 3u) & 7u;
             uint32_t cc = (tw == 0 || tw == 1) ? c_white : (tw == 2 || tw == 3) ? c_cyan : dim_col;
             vg_rect(kx - 2, ky, 5, 1, cc);
@@ -1131,12 +1596,11 @@ static void lv_draw_fx_reverb(void)
         }
     }
     const char *tname = N_RTYPE[rtype];
-    vg_round(22, 46, 58, 20, 4, col);
-    vg_text(tname, 51, 48, VG_MED, 0x111214, VG_CENTER);
+    vg_round(VX0 + 10, VY0 + 10, 56, 20, 4, col);
+    vg_text(tname, VX0 + 38, VY0 + 12, VG_MED, 0x111214, VG_CENTER);
 }
 
-/* CHORUS: FM-1 singing face(s) – one outline per voice, arched eyes, open mouth, animated sine wave
-   on the right whose density follows RATE and height follows DEPTH; tone red→blue. */
+/* CHORUS: FM-1 singing face(s) and animated sine wave */
 static void lv_draw_fx_chorus(void)
 {
     int32_t rate = lv_clamp(song.g[G_CRATE], 0, 127);
@@ -1150,9 +1614,9 @@ static void lv_draw_fx_chorus(void)
     uint32_t col = lv_rgb(r, g, b);
     uint32_t dim_col = lv_tone_rgb(col, -40);
     vg_round(VX0, VY0, VW0, VH0, 8, UCELL);
-    const int32_t x0 = 128, y0 = 127, R = 46;
+    const int32_t x0 = VX0 + 74, y0 = VY0 + 106, R = 44;
     for (int32_t v = voices - 1; v >= 1; v--) {
-        int32_t vx = x0 - v * 20, vy = y0 - v * 10;
+        int32_t vx = x0 - v * 18, vy = y0 - v * 8;
         uint32_t vcol = lv_tone_rgb(col, -25 - v * 14);
         int32_t prev_vx = 0, prev_vy = 0;
         for (int32_t a = 0; a <= 360; a += 10) {
@@ -1172,12 +1636,12 @@ static void lv_draw_fx_chorus(void)
         if (a > 0) vg_line((float)prev_fx, (float)prev_fy, (float)px, (float)py, 3.4f, col);
         prev_fx = px; prev_fy = py;
     }
-    int32_t ex1 = x0 - 18, ex2 = x0 + 18, ey = y0 - 14;
-    vg_line((float)(ex1 - 8), (float)(ey + 4), (float)ex1, (float)(ey - 4), 3.2f, col);
-    vg_line((float)ex1, (float)(ey - 4), (float)(ex1 + 8), (float)(ey + 4), 3.2f, col);
-    vg_line((float)(ex2 - 8), (float)(ey + 4), (float)ex2, (float)(ey - 4), 3.2f, col);
-    vg_line((float)ex2, (float)(ey - 4), (float)(ex2 + 8), (float)(ey + 4), 3.2f, col);
-    int32_t mx0 = x0, my0 = y0 + 13, mrx = 11, mry = 17;
+    int32_t ex1 = x0 - 17, ex2 = x0 + 17, ey = y0 - 13;
+    vg_line((float)(ex1 - 8), (float)(ey + 4), (float)ex1, (float)(ey - 4), 3.0f, col);
+    vg_line((float)ex1, (float)(ey - 4), (float)(ex1 + 8), (float)(ey + 4), 3.0f, col);
+    vg_line((float)(ex2 - 8), (float)(ey + 4), (float)ex2, (float)(ey - 4), 3.0f, col);
+    vg_line((float)ex2, (float)(ey - 4), (float)(ex2 + 8), (float)(ey + 4), 3.0f, col);
+    int32_t mx0 = x0, my0 = y0 + 12, mrx = 10, mry = 16;
     for (int32_t my = -mry; my <= mry; my++) {
         int32_t num = mry * mry - my * my;
         if (num < 0) continue;
@@ -1189,13 +1653,13 @@ static void lv_draw_fx_chorus(void)
         uint32_t ph = (uint32_t)a * 0x01249249u;
         int32_t px = mx0 + (osc_sine(ph) * mrx >> 15);
         int32_t py = my0 + (osc_sine(ph + 0x40000000u) * mry >> 15);
-        if (a > 0) vg_line((float)prev_mx, (float)prev_my, (float)px, (float)py, 3.2f, col);
+        if (a > 0) vg_line((float)prev_mx, (float)prev_my, (float)px, (float)py, 3.0f, col);
         prev_mx = px; prev_my = py;
     }
-    vg_line((float)(mx0 - 6), (float)(my0 + 10), (float)(mx0 + 6), (float)(my0 + 10), 2.6f, dim_col);
-    int32_t x_start = 236, x_end = 452;
+    vg_line((float)(mx0 - 5), (float)(my0 + 10), (float)(mx0 + 5), (float)(my0 + 10), 2.4f, dim_col);
+    int32_t x_start = VX0 + 160, x_end = VX0 + VW0 - 12;
     int32_t wave_w = x_end - x_start;
-    int32_t amp = 7 + (depth * 62) / 127;
+    int32_t amp = 7 + (depth * 58) / 127;
     uint32_t step_min = 0xFFFFFFFFu / (uint32_t)wave_w;
     uint32_t step_max = step_min * 10u;
     uint32_t lfo_inc = step_min + (uint32_t)(((uint64_t)(step_max - step_min) * (uint32_t)rate) / 127u);
@@ -1206,17 +1670,16 @@ static void lv_draw_fx_chorus(void)
         int32_t rel = x - x_start;
         int32_t cur_amp = rel < 16 ? (amp * rel) / 16 : amp;
         int32_t wy = y0 + (osc_sine(ph) * cur_amp >> 15);
-        if (x > x_start) vg_line((float)prev_wx, (float)prev_wy, (float)x, (float)wy, 3.2f, col);
+        if (x > x_start) vg_line((float)prev_wx, (float)prev_wy, (float)x, (float)wy, 3.0f, col);
         prev_wx = x; prev_wy = wy;
     }
     char vb[16]; vb[0] = (char)('0' + voices);
     lv_str_cpy(vb + 1, 14, voices == 1 ? " VOICE" : " VOICES");
-    vg_round(22, 46, 78, 20, 4, col);
-    vg_text(vb, 61, 48, VG_MED, 0x111214, VG_CENTER);
+    vg_round(VX0 + 10, VY0 + 10, 74, 20, 4, col);
+    vg_text(vb, VX0 + 47, VY0 + 12, VG_MED, 0x111214, VG_CENTER);
 }
 
-/* DELAY: FM-1 bouncing trampoline line and dots – tape amount sets thickness/wobble, time sets bounce
-   tempo, feedback the number of dots, cross the stereo split into two angled lines. */
+/* DELAY: bouncing trampoline line and dots */
 static void lv_draw_fx_delay(void)
 {
     int32_t time_val = lv_clamp(song.g[G_DTIME], 0, 102);
@@ -1225,10 +1688,10 @@ static void lv_draw_fx_delay(void)
     int32_t cross = lv_clamp(song.g[G_DMIX], 0, 127);
     uint32_t col_tramp = 0xFFAF32, col_dot = 0x50F078, col_core = 0xFFFFFF;
     vg_round(VX0, VY0, VW0, VH0, 8, UCELL);
-    const int32_t xc = 240, yc = 128;
-    int32_t half_len = 92 - (cross * 26) / 127;
+    const int32_t xc = VCX, yc = VY0 + VH0 / 2;
+    int32_t half_len = 80 - (cross * 22) / 127;
     int32_t thickness = 1 + (tape * 3) / 127;
-    int32_t wobble_amp = (tape * 7) / 127;
+    int32_t wobble_amp = (tape * 6) / 127;
     int32_t n_dots = 1 + (fdbk * 15) / 120;
     if (n_dots > 16) n_dots = 16;
     int32_t sin_t = (cross * 23170) / 127;
@@ -1245,15 +1708,15 @@ static void lv_draw_fx_delay(void)
                 wob = (osc_sine((uint32_t)((int32_t)u * 0x01800000) + frame * 0x04000000u) * wobble_amp) >> 15;
             int32_t ox = (u * cos_t - wob * s_ang) >> 15;
             int32_t oy = (u * s_ang + wob * cos_t) >> 15;
-            int32_t x = xc + (int32_t)(ox * 1.95f);
-            int32_t y = yc + (int32_t)(oy * 1.15f);
+            int32_t x = xc + (int32_t)(ox * 1.75f);
+            int32_t y = yc + (int32_t)(oy * 1.05f);
             if (!first) vg_line((float)prev_x, (float)prev_y, (float)x, (float)y, (float)thickness + 1.6f, col_tramp);
             if (first) { vg_rect(x - 3, y - 3, 6, 6, UCELL2); first = 0; }
             prev_x = x; prev_y = y;
         }
         vg_rect(prev_x - 3, prev_y - 3, 6, 6, UCELL2);
         uint32_t bounce_inc = ((uint32_t)(105 - time_val) * 0x00800000u) + 0x01000000u;
-        int32_t bounce_h = 24;
+        int32_t bounce_h = 22;
         for (int32_t d = 0; d < n_dots; d++) {
             int32_t u_dot = (n_dots == 1) ? 0 : (-half_len * 7 / 10 + (d * (half_len * 14 / 10)) / (n_dots - 1));
             uint32_t phase = frame * bounce_inc + (uint32_t)((0x100000000ULL * (uint64_t)d) / (uint64_t)n_dots);
@@ -1261,20 +1724,20 @@ static void lv_draw_fx_delay(void)
             if (h < 0) h = -h;
             int32_t dx = (u_dot * cos_t - h * s_ang) >> 15;
             int32_t dy = (u_dot * s_ang - h * cos_t) >> 15;
-            int32_t dot_x = xc + (int32_t)(dx * 1.95f);
-            int32_t dot_y = yc + (int32_t)(dy * 1.15f);
-            if (dot_x < 18) dot_x = 18; if (dot_x > 462) dot_x = 462;
-            if (dot_y < 50) dot_y = 50; if (dot_y > 204) dot_y = 204;
-            int32_t bx = xc + (int32_t)(((u_dot * cos_t) >> 15) * 1.95f);
-            int32_t by = yc + (int32_t)(((u_dot * s_ang) >> 15) * 1.15f);
+            int32_t dot_x = xc + (int32_t)(dx * 1.75f);
+            int32_t dot_y = yc + (int32_t)(dy * 1.05f);
+            if (dot_x < VX0 + 10) dot_x = VX0 + 10; if (dot_x > VX0 + VW0 - 10) dot_x = VX0 + VW0 - 10;
+            if (dot_y < VY0 + 10) dot_y = VY0 + 10; if (dot_y > VY1 - 10) dot_y = VY1 - 10;
+            int32_t bx = xc + (int32_t)(((u_dot * cos_t) >> 15) * 1.75f);
+            int32_t by = yc + (int32_t)(((u_dot * s_ang) >> 15) * 1.05f);
             vg_rect(bx - 1, by - 1, 2, 2, UCELL2);
             vg_rect(dot_x - 2, dot_y - 3, 4, 6, col_dot);
             vg_rect(dot_x - 3, dot_y - 2, 6, 4, col_dot);
             vg_rect(dot_x - 1, dot_y - 1, 2, 2, col_core);
         }
     }
-    vg_round(22, 46, 58, 20, 4, col_tramp);
-    vg_text("ECHO", 51, 48, VG_MED, 0x111214, VG_CENTER);
+    vg_round(VX0 + 10, VY0 + 10, 56, 20, 4, col_tramp);
+    vg_text("ECHO", VX0 + 38, VY0 + 12, VG_MED, 0x111214, VG_CENTER);
 }
 
 static void lv_draw_fx_sidechain(void)
@@ -1289,17 +1752,16 @@ static void lv_draw_fx_sidechain(void)
     lv_str_cat(sb, sizeof sb, "SRC  ");
     lv_str_cat(sb, sizeof sb, N_SCSRC[src]);
     int bw = vg_text_width(sb, VG_MED) + 26;
-    vg_round(22, 46, bw, 20, 4, UACC);
-    vg_text(sb, 22 + bw / 2, 48, VG_MED, 0x111214, VG_CENTER);
-    vg_text("DUCKING ENVELOPE", 24, 62, VG_SMALL, UDIM, VG_LEFT);
-    int x0 = 30, w = 360, y_top = 86, h_area = 108;
-    int y_bot = y_top + h_area;
+    vg_round(VX0 + 10, VY0 + 10, bw, 20, 4, UACC);
+    vg_text(sb, VX0 + 10 + bw / 2, VY0 + 12, VG_MED, 0x111214, VG_CENTER);
+    vg_text("DUCKING ENVELOPE", VX0 + 12, VY0 + 34, VG_SMALL, UDIM, VG_LEFT);
+    int x0 = VX0 + 16, w = VW0 - 86, y_top = VY0 + 52, h_area = VH0 - 72;
     vg_line((float)x0, (float)y_top, (float)(x0 + w), (float)y_top, 1.4f, USEP);
     vg_text("0dB", x0 + w - 4, y_top - 16, VG_SMALL, UDIM, VG_RIGHT);
     int duck_dip = (h_area * 115) / 128;
     vg_line((float)x0, (float)(y_top + duck_dip), (float)(x0 + w), (float)(y_top + duck_dip), 1.4f, USEP);
-    int atk_w = 4 + (atk * 56) / 50;
-    int rel_w = 45 + (rel * (w - atk_w - 70)) / 100;
+    int atk_w = 4 + (atk * 52) / 50;
+    int rel_w = 40 + (rel * (w - atk_w - 60)) / 100;
     if (rel_w > w - atk_w - 12) rel_w = w - atk_w - 12;
     int px = x0, py = y_top;
     for (int x = 0; x < w; x += 2) {
@@ -1316,13 +1778,73 @@ static void lv_draw_fx_sidechain(void)
         if (x > 0) vg_line((float)px, (float)py, (float)(x0 + x), (float)y, 3.0f, col);
         px = x0 + x; py = y;
     }
-    int mx = 414, mw = 24;
+    int mx = VX0 + VW0 - 44, mw = 22;
     vg_round(mx, y_top, mw, h_area, 5, UTROUGH);
     int gr = (live_env * h_area) >> 15;
     if (gr > h_area) gr = h_area;
     if (gr > 1) vg_round(mx, y_top, mw, gr, 5, UGREEN);
     vg_text("GR", mx + mw / 2, y_top - 18, VG_SMALL, UDIM, VG_CENTER);
-    (void)y_bot;
+}
+
+/* ---- ARP multi-lane 7 x 16 sequencer geometry ---- */
+static const uint32_t LV_ARP_LANE_RGB[7] = {0x7B6BFF, 0xA56BFF, 0x6FE36F, 0x38A8FF,
+                                            0xFF9A3C, 0xFF6A32, 0xFF4D6D};
+static const char *const LV_ARP_LANE_NAME[7] = {"+3", "+2", "+1", "Rt", "-1", "-2", "-3"};
+static void lv_arp_cell_rect(int lane, int step, int *x, int *y, int *w, int *h)
+{
+    *x = VX0 + 42 + step * 22 + 1;
+    *y = VY0 + 56 + lane * 22 + 1;
+    *w = 20; *h = 20;
+}
+static int lv_arp_cell_hit(int x, int y, int *lane, int *step)
+{
+    if (x < VX0 + 42 || y < VY0 + 56) return 0;
+    int c = (x - (VX0 + 42)) / 22, r = (y - (VY0 + 56)) / 22;
+    if (c < 0 || c >= 16 || r < 0 || r >= 7) return 0;
+    *lane = r; *step = c;
+    return 1;
+}
+static void lv_arp_toggle(int lane, int step)
+{
+    if (lane < 0 || lane >= 7 || step < 0 || step >= 16) return;
+    TSEL->arp_pat[step] ^= (uint8_t)(1u << lane);
+    if (!TSEL->p[P_AMODE]) TSEL->p[P_AMODE] = 1;   /* first lane tap enables UP arp */
+}
+static void lv_draw_arp_lanes(void)
+{
+    uint32_t col = lv_page_col();
+    int mode = lv_clamp(TSEL->p[P_AMODE], 0, (int)(sizeof N_AMODE / sizeof N_AMODE[0]) - 1);
+    vg_round(VX0, VY0, VW0, VH0, 8, UCELL);
+    vg_text("ARP LANES", VX0 + 10, VY0 + 6, VG_MED, col, VG_LEFT);
+    {
+        char mb[32]; mb[0] = 0; lv_str_cat(mb, sizeof mb, "MODE ");
+        lv_str_cat(mb, sizeof mb, N_AMODE[mode]);
+        vg_text(mb, VX0 + VW0 - 10, VY0 + 8, VG_SMALL, mode ? UFG : UDIM, VG_RIGHT);
+    }
+    {
+        char ab[40], t[8]; ab[0] = 0;
+        lv_str_cat(ab, sizeof ab, "A STRUM "); vg_itoa(lv_clamp((int)TSEL->arp_strum, 0, 100), t); lv_str_cat(ab, sizeof ab, t); lv_str_cat(ab, sizeof ab, "%");
+        lv_str_cat(ab, sizeof ab, "  B PROB "); vg_itoa(lv_clamp((int)TSEL->p[P_APROB] * 100 / 127, 0, 100), t); lv_str_cat(ab, sizeof ab, t); lv_str_cat(ab, sizeof ab, "%");
+        vg_text(ab, VX0 + 10, VY0 + 26, VG_SMALL, UDIM, VG_LEFT);
+        if (mode == 0) vg_text("TAP CELL = ENABLE UP", VX0 + VW0 - 10, VY0 + 26, VG_SMALL, UYELLOW, VG_RIGHT);
+    }
+    for (int c = 0; c < 16; c += 4) {
+        char t[4]; vg_itoa(c + 1, t);
+        int x = VX0 + 42 + c * 22 + 10;
+        vg_text(t, x, VY0 + 42, VG_SMALL, (c == 0) ? UFG : UMUTED, VG_CENTER);
+    }
+    int cur = song.playing ? (int)(TSEL->arp_pstep & 15) : -1;
+    for (int lane = 0; lane < 7; lane++) {
+        uint32_t lc = LV_ARP_LANE_RGB[lane];
+        vg_text(LV_ARP_LANE_NAME[lane], VX0 + 22, VY0 + 56 + lane * 22 + 3, VG_BOLD, lc, VG_CENTER);
+        for (int c = 0; c < 16; c++) {
+            int x, y, w, h; lv_arp_cell_rect(lane, c, &x, &y, &w, &h);
+            int on = (TSEL->arp_pat[c] & (1u << lane)) != 0;
+            uint32_t bg = on ? lc : ((c & 3) == 0 ? USEP : UCELL2);
+            vg_round(x, y, w, h, 3, bg);
+            if (c == cur) vg_frame(x, y, w, h, 2, 0xFFFFFF);
+        }
+    }
 }
 
 static const char *const LV_PERF_FX_NAME[PF_M1] = {
@@ -1335,19 +1857,17 @@ static void lv_draw_patch(void)
     macro_t *mc = lv_macro_cur();
     uint32_t col = LV_PATCH_RGB;
     vg_round(VX0, VY0, VW0, VH0, 8, UCELL);
-    /* header: macro name, source chip, value meter */
-    vg_text(lv_sub_title(lv_sub), 24, 52, VG_BIG, col, VG_LEFT);
-    vg_text("SRC", 190, 46, VG_SMALL, UDIM, VG_LEFT);
+    vg_text(lv_sub_title(lv_sub), VX0 + 10, VY0 + 12, VG_BIG, col, VG_LEFT);
+    vg_text("SRC", VX0 + 124, VY0 + 8, VG_SMALL, UDIM, VG_LEFT);
     int sx, sy, sw, sh; lv_macro_src_rect(&sx, &sy, &sw, &sh);
     vg_round(sx, sy, sw, sh, 6, UCELL2);
     int src = lv_clamp(mc->src, 0, (int)(sizeof N_MSRC / sizeof N_MSRC[0]) - 1);
-    vg_text(N_MSRC[src], sx + sw / 2, sy + 6, VG_MED, mc->src ? col : UDIM, VG_CENTER);
+    vg_text(N_MSRC[src], sx + sw / 2, sy + 4, VG_MED, mc->src ? col : UDIM, VG_CENTER);
     char vb[8]; vg_itoa(mc->val, vb);
-    vg_text("VAL", 346, 45, VG_SMALL, UDIM, VG_LEFT);
-    vg_text(vb, 456, 42, VG_MED, UFG, VG_RIGHT);
-    vg_round(346, 62, 102, 6, 3, UTROUGH);
-    if (mc->val > 0) vg_round(346, 62, mc->val * 102 / 127, 6, 3, col);
-    /* three destination rows */
+    vg_text("VAL", VX0 + VW0 - 106, VY0 + 8, VG_SMALL, UDIM, VG_LEFT);
+    vg_text(vb, VX0 + VW0 - 10, VY0 + 4, VG_MED, UFG, VG_RIGHT);
+    vg_round(VX0 + VW0 - 104, VY0 + 26, 96, 6, 3, UTROUGH);
+    if (mc->val > 0) vg_round(VX0 + VW0 - 104, VY0 + 26, mc->val * 96 / 127, 6, 3, col);
     for (int d = 0; d < (int)NMACRO_DESTS; d++) {
         int rx, ry, rw, rh; lv_macro_row_rect(d, &rx, &ry, &rw, &rh);
         int sel = d == (int)lv_macro_line;
@@ -1355,60 +1875,265 @@ static void lv_draw_patch(void)
         vg_round(rx, ry, rw, rh, 6, sel ? UCELL2 : USEP);
         if (sel) vg_frame(rx, ry, rw, rh, 2, col);
         char pb[4] = {'P', (char)('1' + d), 0};
-        vg_text(pb, rx + 10, ry + 12, VG_MED, sel ? UFG : UDIM, VG_LEFT);
+        vg_text(pb, rx + 8, ry + 12, VG_MED, sel ? UFG : UDIM, VG_LEFT);
         int tx, ty, tw, th; lv_macro_trk_rect(d, &tx, &ty, &tw, &th);
         vg_round(tx, ty, tw, th, 5, sel ? col : UCELL2);
-        vg_text(macro_trk_name(dst->trk), tx + tw / 2, ty + 7, VG_MED, sel ? 0x111214 : UFG, VG_CENTER);
-        vg_line((float)(tx + tw + 6), (float)(ty + 13), (float)(tx + tw + 16), (float)(ty + 13), 2.0f, UDIM);
-        vg_line((float)(tx + tw + 11), (float)(ty + 10), (float)(tx + tw + 16), (float)(ty + 13), 2.0f, UDIM);
-        vg_line((float)(tx + tw + 11), (float)(ty + 16), (float)(tx + tw + 16), (float)(ty + 13), 2.0f, UDIM);
+        vg_text(macro_trk_name(dst->trk), tx + tw / 2, ty + 5, VG_MED, sel ? 0x111214 : UFG, VG_CENTER);
+        int ax = tx + tw + 4, ay = ty + 13;
+        vg_line((float)ax, (float)ay, (float)(ax + 10), (float)ay, 2.0f, UDIM);
+        vg_line((float)(ax + 5), (float)(ay - 3), (float)(ax + 10), (float)ay, 2.0f, UDIM);
+        vg_line((float)(ax + 5), (float)(ay + 3), (float)(ax + 10), (float)ay, 2.0f, UDIM);
         const char *dn = macro_dest_name(dst->trk, dst->dest);
         int on = dst->dest != 0 && dst->amt != 0;
-        vg_text(dn, 232, ry + 12, VG_MED, on ? UFG : (dst->dest ? col : UMUTED), VG_LEFT);
+        vg_text(dn, rx + 196, ry + 11, VG_MED, on ? UFG : (dst->dest ? col : UMUTED), VG_LEFT);
         int pct = (int)dst->amt * 100 / 63;
         char ab[16];
         if (dst->amt > 0) { ab[0] = '+'; vg_itoa(pct, ab + 1); }
         else vg_itoa(pct, ab);
         lv_str_cat(ab, sizeof ab, "%");
-        vg_text(ab, 386, ry + 11, VG_MED, dst->amt > 0 ? col : (dst->amt < 0 ? URED : UMUTED), VG_RIGHT);
-        vg_round(394, ry + 22, 60, 6, 3, UTROUGH);
-        vg_rect(424, ry + 20, 1, 10, UDIM);
-        if (dst->amt > 0) vg_round(424, ry + 22, (int)dst->amt * 30 / 63, 6, 3, col);
-        else if (dst->amt < 0) { int w = (int)(-dst->amt) * 30 / 63; vg_round(424 - w, ry + 22, w, 6, 3, URED); }
+        vg_text(ab, rx + rw - 12, ry + 10, VG_MED, dst->amt > 0 ? col : (dst->amt < 0 ? URED : UMUTED), VG_RIGHT);
     }
-    vg_text("K1 VAL · K2 TRK · K3 DEST · K4 AMT", 20, 205, VG_SMALL, UMUTED, VG_LEFT);
-    vg_text("TAP ROW / SRC", 462, 205, VG_SMALL, UMUTED, VG_RIGHT);
+    vg_text("K1 VAL · K2 TRK · K3 DEST · K4 AMT", VX0 + 10, VY1 - 18, VG_SMALL, UMUTED, VG_LEFT);
+    vg_text("TAP ROW / SRC", VX0 + VW0 - 10, VY1 - 18, VG_SMALL, UMUTED, VG_RIGHT);
 }
 
 static void lv_draw_perf(void)
 {
     uint32_t col = LV_PERF_RGB;
     vg_round(VX0, VY0, VW0, VH0, 8, UCELL);
-    vg_text("LIVE FX", 24, 44, VG_MED, col, VG_LEFT);
-    vg_text("TAP TO LATCH", 102, 47, VG_SMALL, UDIM, VG_LEFT);
-    int rx, ry, rw, rh; lv_perf_reset_rect(&rx, &ry, &rw, &rh);
-    vg_round(rx, ry, rw, rh, 5, UCELL2);
-    vg_text("FX OFF", rx + rw / 2, ry + 5, VG_MED, UFG, VG_CENTER);
+    vg_text("LIVE FX", VX0 + 12, VY0 + 8, VG_MED, col, VG_LEFT);
+    vg_text("PAD MIRROR MODAL — use physical pads 1-16 or the LIV button / hold FX", VX0 + 12, VY0 + 32, VG_SMALL, UDIM, VG_LEFT);
+    vg_text("K1-4: FILTER / CRUSH / THROW / DEPTH (live values, not saved)", VX0 + 12, VY0 + 54, VG_SMALL, UMUTED, VG_LEFT);
+    (void)col;
+}
+
+static void lv_draw_track_modal(void)
+{
+    int t = (int)song.sel;
+    uint32_t ecol = lv_eng_col(lv_eng_of(t));
+    uint32_t tcol = LV_TRK_RGB[t];
+    uint32_t pc = lv_page_col();
+    vg_rect_a(0, 0, 480, 288, 0x000000, 0.45f);
+    vg_round(TM_X, TM_Y, TM_W, TM_H, 10, 0x101625);
+    vg_frame(TM_X, TM_Y, TM_W, TM_H, 2, ecol);
+    char b[40];
+    b[0] = 0;
+    lv_str_cat(b, sizeof b, t == NPART ? "DRUM TRACK" : "TRACK ");
+    if (t != NPART) { char nb[4]; vg_itoa(t + 1, nb); lv_str_cat(b, sizeof b, nb); }
+    vg_text(b, TM_X + 14, TM_Y + 9, VG_MED, ecol, VG_LEFT);
+    const engine_t *e = ENGINES[lv_eng_of(t)];
+    vg_text(e->name, TM_X + TM_W - 14, TM_Y + 8, VG_BIG, ecol, VG_RIGHT);
+    vg_text("VOL", TM_X + 14, TM_Y + 35, VG_SMALL, UDIM, VG_LEFT);
+    int vx, vy, vw, vh; lv_tm_vol_rect(&vx, &vy, &vw, &vh);
+    vg_round(vx, vy, vw, vh, 4, UTROUGH);
+    int lvl = lv_clamp(TSEL->p[P_LEVEL], 0, 127);
+    vg_round(vx, vy, vw * lvl / 127, vh, 4, tcol);
+    { char vb[8]; vg_itoa(lvl, vb); vg_text(vb, TM_X + TM_W - 14, TM_Y + 35, VG_MED, UFG, VG_RIGHT); }
+    vg_text("PAN", TM_X + 14, TM_Y + 63, VG_SMALL, UDIM, VG_LEFT);
+    int px, py, pw, ph; lv_tm_pan_rect(&px, &py, &pw, &ph);
+    vg_round(px, py, pw, ph, 4, UTROUGH);
+    vg_rect(px + pw / 2, py, 1, ph, UDIM);
+    {
+        int pan = lv_clamp(TSEL->p[P_PAN], -64, 63);
+        int half = pw / 2;
+        if (pan >= 0) vg_round(px + half, py, pan * half / 63, ph, 4, LV_KEY_RGB[2]);
+        else vg_round(px + half - (-pan) * half / 64, py, (-pan) * half / 64, ph, 4, LV_KEY_RGB[2]);
+        char pb[8]; if (pan > 0) { pb[0] = '+'; vg_itoa(pan, pb + 1); } else vg_itoa(pan, pb);
+        vg_text(pb, TM_X + TM_W - 14, TM_Y + 63, VG_MED, UFG, VG_RIGHT);
+    }
+    int bx, by, bw, bh;
+    lv_tm_prev_rect(&bx, &by, &bw, &bh);
+    vg_round(bx, by, bw, bh, 5, UCELL2);
+    vg_text("<", bx + bw / 2, by + 4, VG_MED, UFG, VG_CENTER);
+    lv_tm_next_rect(&bx, &by, &bw, &bh);
+    vg_round(bx, by, bw, bh, 5, UCELL2);
+    vg_text(">", bx + bw / 2, by + 4, VG_MED, UFG, VG_CENTER);
+    {
+        int ex = TM_X + 54, ew = TM_W - 108, ey = TM_Y + 92, eh = 28;
+        vg_round(ex, ey, ew, eh, 5, UCELL);
+        vg_text(e->name, ex + ew / 2, ey + 5, VG_MED, ecol, VG_CENTER);
+    }
+    int mx, my, mw, mh;
+    lv_tm_mute_rect(&mx, &my, &mw, &mh);
+    int mu = TSEL->p[P_MUTE] != 0;
+    vg_round(mx, my, mw, mh, 5, mu ? URED : UCELL2);
+    vg_text("MUTE", mx + mw / 2, my + 5, VG_MED, mu ? 0x111214 : UFG, VG_CENTER);
+    lv_tm_solo_rect(&mx, &my, &mw, &mh);
+    int so = (lv_solo_mask >> t) & 1u;
+    vg_round(mx, my, mw, mh, 5, so ? UYELLOW : UCELL2);
+    vg_text("SOLO", mx + mw / 2, my + 5, VG_MED, so ? 0x111214 : UFG, VG_CENTER);
+    lv_tm_close_rect(&mx, &my, &mw, &mh);
+    vg_round(mx, my, mw, mh, 5, pc);
+    vg_text("CLOSE", mx + mw / 2, my + 5, VG_MED, 0x111214, VG_CENTER);
+    {
+        int presets = e->npresets;
+        b[0] = 0; lv_str_cat(b, sizeof b, "PRESET ");
+        if (presets) {
+            const char *pn = (TSEL->preset < presets) ? e->presets[TSEL->preset].name : "-";
+            lv_str_cat(b, sizeof b, pn);
+        } else lv_str_cat(b, sizeof b, "-");
+        vg_text(b, TM_X + 14, TM_Y + 170, VG_SMALL, UDIM, VG_LEFT);
+        vg_text("DRAG BARS · < > ENGINE · RETURN CLOSE", TM_X + 14, TM_Y + 188, VG_SMALL, UMUTED, VG_LEFT);
+    }
+}
+
+static void lv_draw_perf_modal(void)
+{
+    uint32_t col = LV_PERF_RGB;
+    vg_rect_a(0, 0, 480, 288, 0x000000, 0.45f);
+    vg_round(PM_X, PM_Y, PM_W, PM_H, 10, 0x101625);
+    vg_frame(PM_X, PM_Y, PM_W, PM_H, 2, col);
+    vg_text(lv_perf_bank ? "LIVE FX · TRACK MUTES" : "LIVE FX · PAD FX", PM_X + 10, PM_Y + 8, VG_MED, col, VG_LEFT);
+    int cx, cy, cw, ch; lv_perf_close_rect(&cx, &cy, &cw, &ch);
+    vg_round(cx, cy, cw, ch, 4, UCELL2);
+    vg_text("X", cx + cw / 2, cy + 1, VG_MED, UFG, VG_CENTER);
     uint32_t avail = perf_avail();
-    for (int e = 0; e < (int)PF_M1; e++) {
-        int x, y, w, h; lv_perf_fx_rect(e, &x, &y, &w, &h);
-        int on = (int)((perf_latched >> e) & 1u);
-        int act = (int)((perf_act >> e) & 1u);
-        int ok = (int)((avail >> e) & 1u);
-        uint32_t bg = on ? col : (ok ? UCELL2 : USEP);
-        vg_round(x, y, w, h, 4, bg);
-        if (act && !on) vg_frame(x, y, w, h, 1, col);
-        vg_text(LV_PERF_FX_NAME[e], x + w / 2, y + 8, VG_BOLD, on ? 0x111214 : (ok ? UFG : UMUTED), VG_CENTER);
+    for (int p = 0; p < 16; p++) {
+        int x, y, w, h; lv_perf_pad_rect(p, &x, &y, &w, &h);
+        uint32_t bg = UCELL2, fg = UFG;
+        char l[12];
+        l[0] = 0;
+        int lit = 0;
+        if (!lv_perf_bank) {
+            if (p < (int)PF_M1) {
+                int on = (int)((perf_latched >> p) & 1u), act = (int)((perf_act >> p) & 1u), ok = (int)((avail >> p) & 1u);
+                lv_str_cpy(l, sizeof l, LV_PERF_FX_NAME[p]);
+                bg = on ? col : (ok ? UCELL2 : USEP);
+                fg = on ? 0x111214 : (ok ? UFG : UMUTED);
+                lit = on;
+                if (act && !on) { vg_frame(x, y, w, h, 1, col); }
+            } else if (p == 14) {
+                lv_str_cpy(l, sizeof l, "MUTE >"); bg = UCELL2; fg = UYELLOW;
+            } else {
+                lv_str_cpy(l, sizeof l, "FX OFF"); bg = URED; fg = 0x111214; lit = 1;
+            }
+        } else {
+            if (p < NTRK) {
+                l[0] = p == NPART ? 'D' : (char)('1' + p); l[1] = 0;
+                int on = (int)((perf_latched >> (PF_M1 + p)) & 1u);
+                bg = on ? URED : UCELL2; fg = on ? 0x111214 : LV_TRK_RGB[p]; lit = on;
+            } else if (p == 14) {
+                lv_str_cpy(l, sizeof l, "< FX"); bg = UCELL2; fg = UYELLOW;
+            } else if (p == 15) {
+                lv_str_cpy(l, sizeof l, "FX OFF"); bg = URED; fg = 0x111214; lit = 1;
+            } else {
+                lv_str_cpy(l, sizeof l, "--"); bg = USEP; fg = UMUTED;
+            }
+        }
+        vg_round(x, y, w, h, 5, bg);
+        char num[4]; vg_itoa(p + 1, num);
+        vg_text(num, x + 4, y + 2, VG_SMALL, lit ? 0x111214 : UMUTED, VG_LEFT);
+        vg_text(l, x + w / 2, y + 11, VG_BOLD, fg, VG_CENTER);
     }
-    vg_text("TRACK MUTE", 25, 135, VG_SMALL, UDIM, VG_LEFT);
+    vg_text(lv_perf_bank ? "P1-8 MUTE · P15 FX · P16 OFF"
+                          : "P15 MUTE · P16 OFF · K1-4 MACROS",
+            VCX, PM_Y + PM_H - 18, VG_SMALL, UDIM, VG_CENTER);
+}
+
+static void lv_draw_mix_levels(void)
+{
+    uint32_t col = lv_page_col();
+    vg_round(VX0, VY0, VW0, VH0, 8, UCELL);
+    vg_text("MIXER · LEVELS", VX0 + 8, VY0 + 6, VG_SMALL, col, VG_LEFT);
+    vg_text("TAP ROW: SELECT · M/S: MUTE/SOLO · A: TRACK", VX0 + VW0 - 8, VY0 + 7, VG_SMALL, UMUTED, VG_RIGHT);
     for (int t = 0; t < NTRK; t++) {
-        int x, y, w, h; lv_perf_mute_rect(t, &x, &y, &w, &h);
-        int on = (int)((perf_latched >> (PF_M1 + t)) & 1u);
+        int y = MIX_Y0 + t * MIX_STEP;
+        int on = t == (int)song.sel, mu = trk[t].p[P_MUTE] != 0;
+        int so = (lv_solo_mask >> t) & 1u;
+        uint32_t tc = LV_TRK_RGB[t], ec = lv_eng_col(lv_eng_of(t));
+        vg_round(VX0 + 4, y, VW0 - 8, MIX_H - 2, 4, on ? UCELL2 : UCELL);
+        if (on) vg_frame(VX0 + 4, y, VW0 - 8, MIX_H - 2, 1, tc);
         char l[2]; if (t == NPART) { l[0] = 'D'; l[1] = 0; } else { l[0] = (char)('1' + t); l[1] = 0; }
-        vg_round(x, y, w, h, 5, on ? URED : UCELL2);
-        vg_text(l, x + w / 2, y + 6, VG_BIG, on ? 0x111214 : LV_TRK_RGB[t], VG_CENTER);
+        vg_text(l, VX0 + 16, y + 2, VG_MED, mu ? URED : ec, VG_CENTER);
+        const engine_t *e = ENGINES[lv_eng_of(t)];
+        vg_text(e->name, VX0 + 30, y + 4, VG_SMALL, mu ? UMUTED : UFG, VG_LEFT);
+        int lvl = trk[t].p[P_LEVEL];
+        vg_round(VX0 + 116, y + 4, 150, 5, 2, UTROUGH);
+        if (lvl > 0) vg_round(VX0 + 116, y + 4, lvl * 150 / 127, 5, 2, mu ? UMUTED : tc);
+        int pk = trk[t].peak, ph = 0;
+        if (pk > 0) { int a = pk; while (ph < 10 && a > 64) { a >>= 1; ph++; } }
+        vg_round(VX0 + 116, y + 11, 150, 5, 2, UTROUGH);
+        if (ph > 0) vg_round(VX0 + 116, y + 11, ph * 150 / 10, 5, 2, ph > 8 ? URED : UGREEN);
+        vg_round(MIX_MUTE_X, y + 1, MIX_BTN_W, 16, 3, mu ? URED : UCELL2);
+        vg_text("M", MIX_MUTE_X + MIX_BTN_W / 2, y + 3, VG_MED, mu ? 0x111214 : UDIM, VG_CENTER);
+        vg_round(MIX_SOLO_X, y + 1, MIX_BTN_W, 16, 3, so ? UYELLOW : UCELL2);
+        vg_text("S", MIX_SOLO_X + MIX_BTN_W / 2, y + 3, VG_MED, so ? 0x111214 : UDIM, VG_CENTER);
     }
-    vg_text("K1-4 FX MACROS · VALUES ARE LIVE, NOT SAVED", 240, 199, VG_SMALL, UMUTED, VG_CENTER);
+}
+
+static void lv_draw_mix_fx(void)
+{
+    uint32_t col = lv_page_col();
+    static const char *const FXH[4] = {"DUCK", "CHO", "DLY", "REV"};
+    static const uint32_t FXC[4] = {0xF5C93F, 0x6EE7A8, 0x3FA9F5, 0xE879F9};
+    vg_round(VX0, VY0, VW0, VH0, 8, UCELL);
+    vg_text("MIXER · FX LEVELS", VX0 + 8, VY0 + 6, VG_SMALL, col, VG_LEFT);
+    vg_text("K1-4: DUCK CHO DLY REV OF SELECTED TRACK", VX0 + VW0 - 8, VY0 + 7, VG_SMALL, UMUTED, VG_RIGHT);
+    for (int f = 0; f < 4; f++) {
+        int cx = VX0 + 116 + f * 76 + 30;
+        vg_text(FXH[f], cx, VY0 + 22, VG_SMALL, FXC[f], VG_CENTER);
+    }
+    for (int t = 0; t < NTRK; t++) {
+        int y = MIX_Y0 + t * MIX_STEP;
+        int on = t == (int)song.sel, mu = trk[t].p[P_MUTE] != 0;
+        uint32_t tc = LV_TRK_RGB[t], ec = lv_eng_col(lv_eng_of(t));
+        vg_round(VX0 + 4, y, VW0 - 8, MIX_H - 2, 4, on ? UCELL2 : UCELL);
+        if (on) vg_frame(VX0 + 4, y, VW0 - 8, MIX_H - 2, 1, tc);
+        char l[2]; if (t == NPART) { l[0] = 'D'; l[1] = 0; } else { l[0] = (char)('1' + t); l[1] = 0; }
+        vg_text(l, VX0 + 14, y + 1, VG_MED, mu ? URED : ec, VG_CENTER);
+        vg_text(lv_eng_short(lv_eng_of(t)), VX0 + 34, y + 4, VG_SMALL, mu ? UMUTED : UDIM, VG_LEFT);
+        static const uint16_t FXP[4] = {P_DUCK, P_CHOR, P_DLY, P_REV};
+        for (int f = 0; f < 4; f++) {
+            int v = lv_clamp(trk[t].p[FXP[f]], 0, 127);
+            int bx = VX0 + 116 + f * 76;
+            vg_round(bx, y + 6, 50, 7, 2, UTROUGH);
+            if (v > 0) vg_round(bx, y + 6, v * 50 / 127, 7, 2, mu ? UMUTED : FXC[f]);
+            char vb[8]; vg_itoa(v, vb);
+            vg_text(vb, bx + 53, y + 2, VG_SMALL, mu ? UMUTED : UFG, VG_LEFT);
+        }
+    }
+}
+
+static void lv_draw_chord_page(void)
+{
+    uint32_t col = lv_page_col();
+    const int16_t *p = TSEL->p;
+    vg_round(VX0, VY0, VW0, VH0, 8, UCELL);
+    vg_text("ARP · CHORD PROGRESSION", VX0 + 12, VY0 + 8, VG_MED, col, VG_LEFT);
+    int ch = lv_clamp(p[P_CHRD], 0, (int)(sizeof N_CHRD / sizeof N_CHRD[0]) - 1);
+    int vo = lv_clamp(p[P_VOIC], 0, (int)(sizeof N_VOIC / sizeof N_VOIC[0]) - 1);
+    int mo = lv_clamp(p[P_CMOOD], 0, (int)(sizeof N_CMOOD / sizeof N_CMOOD[0]) - 1);
+    int cx = lv_clamp(p[P_CCMPX], 0, (int)(sizeof N_CCMPX / sizeof N_CCMPX[0]) - 1);
+    char b[48];
+    b[0] = 0; lv_str_cat(b, sizeof b, "CHORD KEYS  "); lv_str_cat(b, sizeof b, N_CHRD[ch]);
+    vg_text(b, VX0 + 14, VY0 + 36, VG_BIG, col, VG_LEFT);
+    b[0] = 0; lv_str_cat(b, sizeof b, "VOICING  "); lv_str_cat(b, sizeof b, N_VOIC[vo]);
+    vg_text(b, VX0 + 14, VY0 + 68, VG_MED, UFG, VG_LEFT);
+    b[0] = 0; lv_str_cat(b, sizeof b, "PROGRESSION  "); lv_str_cat(b, sizeof b, N_CMOOD[mo]);
+    lv_str_cat(b, sizeof b, " · "); lv_str_cat(b, sizeof b, N_CCMPX[cx]);
+    vg_text(b, VX0 + 14, VY0 + 96, VG_MED, UDIM, VG_LEFT);
+    if (ch == 1) {
+        ensure_track_prog(TSEL);
+        int ti = (int)(TSEL - trk);
+        const loom_chord_t *pc = &trk_prog[ti].chords[0];
+        (void)pc;
+        vg_text("GENERATED PROGRESSION (8 CHORDS)", VX0 + 14, VY0 + 128, VG_SMALL, UDIM, VG_LEFT);
+        for (int i = 0; i < 8; i++) {
+            const loom_chord_t *c = &trk_prog[ti].chords[i % LOOM_CHORD_STEPS];
+            char nb[12]; nb[0] = 0;
+            static const char *const NN[12] = {"C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"};
+            lv_str_cat(nb, sizeof nb, NN[(c->root_note % 12 + 12) % 12]);
+            char deg[4]; vg_itoa(i + 1, deg);
+            int x = VX0 + 14 + i * 48;
+            vg_round(x, VY0 + 148, 42, 34, 5, (i == (int)trk_prog[ti].active_step) ? col : UCELL2);
+            vg_text(deg, x + 21, VY0 + 151, VG_SMALL, (i == (int)trk_prog[ti].active_step) ? 0x111214 : UDIM, VG_CENTER);
+            vg_text(nb, x + 21, VY0 + 163, VG_MED, (i == (int)trk_prog[ti].active_step) ? 0x111214 : UFG, VG_CENTER);
+        }
+    } else {
+        vg_text("SET CHRD = PROG TO GENERATE THE CHORD PROGRESSION", VX0 + 14, VY0 + 132, VG_MED, UMUTED, VG_LEFT);
+    }
+    vg_text("PADS: 1-8 CHORDS · 9-16 STRUM", VX0 + 14, VY1 - 36, VG_SMALL, UDIM, VG_LEFT);
+    vg_text("K1 CHRD · K2 VOIC · K3 MOOD · K4 CMPX", VX0 + 14, VY1 - 18, VG_SMALL, UMUTED, VG_LEFT);
 }
 
 static void lv_draw_visual(void)
@@ -1428,37 +2153,40 @@ static void lv_draw_visual(void)
     case PG_START: {
         const engine_t *e = ENGINES[TSEL->eng_req % NENGINES];
         const char *pn = (e->npresets && TSEL->preset < e->npresets) ? e->presets[TSEL->preset].name : "";
+        uint32_t ecol = lv_eng_col(lv_eng_of((int)song.sel));
+        uint32_t tc = LV_TRK_RGB[song.sel % NTRK];
         char b[40]; b[0] = 0;
         vg_round(VX0, VY0, VW0, VH0, 8, UCELL);
+        vg_text("TRACK", VX0 + 14, VY0 + 10, VG_SMALL, UDIM, VG_LEFT);
         lv_str_cat(b, sizeof b, drum_track(TSEL) ? "DRUM TRACK" : "TRACK ");
         if (!drum_track(TSEL)) { char t[4]; vg_itoa((int)song.sel + 1, t); lv_str_cat(b, sizeof b, t); }
-        vg_text(b, 24, 50, VG_MED, LV_TRK_RGB[song.sel % NTRK], VG_LEFT);
-        vg_text(e->name, 24, 70, VG_BIG, UFG, VG_LEFT);
-        vg_text(pn, 24, 102, VG_BIG, LV_TRK_RGB[song.sel % NTRK], VG_LEFT);
-        vg_text((song.rec & (1u << song.sel)) ? "REC ARMED" : "KEYS / PADS PLAY THIS TRACK", 24, 140, VG_MED,
+        vg_text(b, VX0 + 14, VY0 + 26, VG_MED, ecol, VG_LEFT);
+        vg_text(e->name, VX0 + 14, VY0 + 46, VG_BIG, ecol, VG_LEFT);
+        vg_text(pn, VX0 + 14, VY0 + 76, VG_BIG, UFG, VG_LEFT);
+        vg_text((song.rec & (1u << song.sel)) ? "REC ARMED" : "KEYS / PADS PLAY THIS TRACK", VX0 + 14, VY0 + 112, VG_MED,
                 (song.rec & (1u << song.sel)) ? URED : UDIM, VG_LEFT);
         {
             char kb[24], nb[8]; kb[0] = 0;
             int lo = 36 + 12 * vibe_keys_octave_get();
             lv_knob_note_name(lo, nb); lv_str_cat(kb, sizeof kb, "KEYS "); lv_str_cat(kb, sizeof kb, nb);
             lv_knob_note_name(lo + 24, nb); lv_str_cat(kb, sizeof kb, "-"); lv_str_cat(kb, sizeof kb, nb);
-            vg_text(kb, 24, 164, VG_MED, UDIM, VG_LEFT);
+            vg_text(kb, VX0 + 14, VY0 + 136, VG_MED, UDIM, VG_LEFT);
         }
         if (drum_track(TSEL)) {
             step_t *s = &TSEL->step[lv_cursor % NSTEP];
-            vg_text(lv_step_active(s) ? "DRUM STEP ON" : "DRUM GRID: K6 · SEQ", 24, 188, VG_MED,
+            vg_text(lv_step_active(s) ? "DRUM STEP ON" : "DRUM GRID: K6 · SEQ", VX0 + 14, VY0 + 160, VG_MED,
                     lv_step_active(s) ? UGREEN : UMUTED, VG_LEFT);
         } else {
-            vg_text("PADS CHORDS · SHIFT NOTES", 24, 188, VG_MED, UMUTED, VG_LEFT);
+            vg_text("PADS CHORDS · SHIFT NOTES", VX0 + 14, VY0 + 160, VG_MED, UMUTED, VG_LEFT);
         }
-        /* 64-step sequence overview */
-        int mx = 302, my = 70, mw = 9, mh = 10, stepy = 14;
-        vg_text("STEPS 1-64", mx, 48, VG_SMALL, UDIM, VG_LEFT);
+        /* 64-step overview on the right */
+        int mx = VX0 + VW0 - 166, my = VY0 + 38, mw = 9, mh = 10, stepy = 15;
+        vg_text("STEPS 1-64", mx, VY0 + 14, VG_SMALL, UDIM, VG_LEFT);
         for (int i = 0; i < 64; i++) {
             int r = i / 16, c = i % 16;
             int on = lv_step_active(&TSEL->step[i]);
             int pl = song.playing && ((int)(TSEL->seq_idx % NSTEP) == i);
-            uint32_t cc = on ? LV_TRK_RGB[song.sel % NTRK] : UTROUGH;
+            uint32_t cc = on ? tc : UTROUGH;
             if (pl) cc = 0xFFFFFF;
             vg_round(mx + c * mw, my + r * stepy, mw - 2, mh, 2, cc);
         }
@@ -1467,33 +2195,36 @@ static void lv_draw_visual(void)
             vg_itoa((int)(lv_pat_sel % NPATTERNS) + 1, pb + 1);
             lv_str_cat(pb, sizeof pb, " ");
             lv_str_cat(pb, sizeof pb, PATTERNS[lv_pat_sel % NPATTERNS].name);
-            vg_text(pb, mx, 138, VG_MED, UDIM, VG_LEFT);
+            vg_text(pb, mx, VY0 + 110, VG_MED, UDIM, VG_LEFT);
         }
-        vg_text("TAP TITLE: PAGES", mx, 164, VG_SMALL, UMUTED, VG_LEFT);
+        vg_text("TAP TITLE: PAGES", mx, VY0 + 136, VG_SMALL, UMUTED, VG_LEFT);
+        vg_text("PATCH ON RAIL: PCH", mx, VY0 + 154, VG_SMALL, UMUTED, VG_LEFT);
         break; }
     case PG_SOUND: {
-        if (lv_sub >= 2) { lv_draw_meters(k, col); break; }
+        if (lv_sub >= 2 && lv_sub <= 3) { lv_draw_meters(k, col); break; }
+        if (lv_sub == 4) { lv_draw_sampler_ui(); break; }
         const engine_t *e = ENGINES[TSEL->eng_req % NENGINES];
         const char *pn = (e->npresets && TSEL->preset < e->npresets) ? e->presets[TSEL->preset].name : "-";
+        uint32_t ecol = lv_eng_col(lv_eng_of((int)song.sel));
         vg_round(VX0, VY0, VW0, VH0, 8, UCELL);
-        vg_text("ENGINE", 24, 50, VG_SMALL, UDIM, VG_LEFT);
-        vg_text(e->name, 24, 70, VG_BIG, UFG, VG_LEFT);
-        vg_text(pn, 24, 102, VG_BIG, LV_TRK_RGB[song.sel % NTRK], VG_LEFT);
+        vg_text("ENGINE", VX0 + 14, VY0 + 10, VG_SMALL, UDIM, VG_LEFT);
+        vg_text(e->name, VX0 + 14, VY0 + 28, VG_BIG, ecol, VG_LEFT);
+        vg_text(pn, VX0 + 14, VY0 + 58, VG_BIG, UFG, VG_LEFT);
         {
             char b[40]; b[0] = 0;
-            lv_str_cat(b, sizeof b, "PRESET ");
-            vg_itoa((int)TSEL->preset + 1, b + lv_str_len(b));
-            vg_text(b, 24, 142, VG_MED, UDIM, VG_LEFT);
-            vg_text("SHIFT+F3/F4: ENGINE", 24, 168, VG_SMALL, UMUTED, VG_LEFT);
+            lv_str_cat(b, sizeof b, "PRESET "); vg_itoa((int)TSEL->preset + 1, b + lv_str_len(b));
+            vg_text(b, VX0 + 14, VY0 + 96, VG_MED, UDIM, VG_LEFT);
+            vg_text("SHIFT+F3/F4: ENGINE", VX0 + 14, VY0 + 120, VG_SMALL, UMUTED, VG_LEFT);
+            if (lv_is_sampler_track()) vg_text("SAMPLER WAVEFORM: K1 next page", VX0 + 14, VY0 + 142, VG_SMALL, LV_KEY_RGB[0], VG_LEFT);
         }
-        vg_text("ENGINE 1-8", 292, 50, VG_SMALL, UDIM, VG_LEFT);
+        vg_text("ENGINE 1-8", VX0 + VW0 - 176, VY0 + 10, VG_SMALL, UDIM, VG_LEFT);
         for (int i = 0; i < 8; i++) {
             const param_desc_t *d = track_desc(TSEL, (uint32_t)(P_E0 + i));
             int v = TSEL->p[P_E0 + i];
             int mn = d ? d->min : 0, mx = d ? d->max : 127;
             float norm = mx > mn ? (float)(v - mn) / (float)(mx - mn) : 0.0f;
             if (norm < 0) norm = 0; if (norm > 1) norm = 1;
-            int x = 296 + i * 20, y = 74, w = 14, h = 124;
+            int x = VX0 + VW0 - 172 + i * 20, y = VY0 + 30, w = 14, h = VH0 - 52;
             vg_round(x, y, w, h, 4, UTROUGH);
             int fh = (int)(norm * h + 0.5f);
             uint32_t bc = ((int)i / 4 == (int)lv_sub) ? LV_KEY_RGB[0] : vg_mix(UBG, LV_KEY_RGB[0], 0.45f);
@@ -1505,10 +2236,10 @@ static void lv_draw_visual(void)
         else if (lv_sub == 2) lv_draw_meters(k, col);
         else {
             vg_round(VX0, VY0, VW0, VH0, 8, UCELL);
-            vg_text("ENV SYNC", 28, 54, VG_SMALL, UDIM, VG_LEFT);
-            vg_text(p[P_ESYNC] ? "ON" : "OFF", 28, 78, VG_BIG, p[P_ESYNC] ? col : UDIM, VG_LEFT);
-            vg_text("ATK / DEC / REL FOLLOW THE TEMPO", 28, 130, VG_MED, UDIM, VG_LEFT);
-            vg_text("AS NOTE VALUES (AMP + FILTER ENVELOPES)", 28, 158, VG_SMALL, UMUTED, VG_LEFT);
+            vg_text("ENV SYNC", VX0 + 16, VY0 + 10, VG_SMALL, UDIM, VG_LEFT);
+            vg_text(p[P_ESYNC] ? "ON" : "OFF", VX0 + 16, VY0 + 32, VG_BIG, p[P_ESYNC] ? col : UDIM, VG_LEFT);
+            vg_text("ATK / DEC / REL FOLLOW THE TEMPO", VX0 + 16, VY0 + 84, VG_MED, UDIM, VG_LEFT);
+            vg_text("AS NOTE VALUES (AMP + FILTER ENVELOPES)", VX0 + 16, VY0 + 110, VG_SMALL, UMUTED, VG_LEFT);
         }
         break;
     case PG_LFO:
@@ -1516,46 +2247,21 @@ static void lv_draw_visual(void)
         else lv_draw_meters(k, col);
         break;
     case PG_ARP:
-        if (lv_sub == 1) { lv_draw_meters(k, col); break; }
-        vg_round(VX0, VY0, VW0, VH0, 8, UCELL);
-        if (lv_sub == 0) {
-            const char *mn = N_AMODE[lv_clamp(p[P_AMODE], 0, (int)(sizeof N_AMODE / sizeof N_AMODE[0]) - 1)];
-            vg_text("ARP MODE", 28, 54, VG_SMALL, UDIM, VG_LEFT);
-            vg_text(mn, 28, 78, VG_BIG, col, VG_LEFT);
-            char b[40]; b[0] = 0;
-            lv_str_cat(b, sizeof b, "RATE ");
-            lv_str_cat(b, sizeof b, N_DIV[lv_clamp(p[P_ARATE], 0, (int)(sizeof N_DIV / sizeof N_DIV[0]) - 1)]);
-            lv_str_cat(b, sizeof b, " · OCT ");
-            char t[8]; vg_itoa(p[P_AOCT], t); lv_str_cat(b, sizeof b, t);
-            vg_text(b, 28, 130, VG_MED, UDIM, VG_LEFT);
-            vg_text("HOLD / WEIRDNESS ON ARP 2", 28, 164, VG_SMALL, UMUTED, VG_LEFT);
-        } else if (lv_sub == 2) {
+        if (lv_sub == 0) lv_draw_arp_lanes();
+        else if (lv_sub == 1) lv_draw_meters(k, col);
+        else if (lv_sub == 2) {
+            vg_round(VX0, VY0, VW0, VH0, 8, UCELL);
             int root = lv_clamp(p[P_ROOT], 0, 11);
             int sc = lv_clamp(p[P_SCALE], 0, (int)(sizeof N_SCALE / sizeof N_SCALE[0]) - 1);
             int qn = lv_clamp(p[P_QUANT], 0, (int)(sizeof N_QUANT / sizeof N_QUANT[0]) - 1);
-            vg_text("KEY / SCALE", 28, 54, VG_SMALL, UDIM, VG_LEFT);
+            vg_text("KEY / SCALE", VX0 + 16, VY0 + 10, VG_SMALL, UDIM, VG_LEFT);
             char b[32]; b[0] = 0;
-            lv_str_cat(b, sizeof b, N_NOTE[root % 12]);
-            lv_str_cat(b, sizeof b, " ");
-            lv_str_cat(b, sizeof b, N_SCALE[sc]);
-            vg_text(b, 28, 78, VG_BIG, col, VG_LEFT);
+            lv_str_cat(b, sizeof b, N_NOTE[root % 12]); lv_str_cat(b, sizeof b, " "); lv_str_cat(b, sizeof b, N_SCALE[sc]);
+            vg_text(b, VX0 + 16, VY0 + 32, VG_BIG, col, VG_LEFT);
             b[0] = 0; lv_str_cat(b, sizeof b, "QUANTIZE "); lv_str_cat(b, sizeof b, N_QUANT[qn]);
-            vg_text(b, 28, 130, VG_MED, UDIM, VG_LEFT);
+            vg_text(b, VX0 + 16, VY0 + 84, VG_MED, UDIM, VG_LEFT);
         } else {
-            int ch = lv_clamp(p[P_CHRD], 0, (int)(sizeof N_CHRD / sizeof N_CHRD[0]) - 1);
-            int vo = lv_clamp(p[P_VOIC], 0, (int)(sizeof N_VOIC / sizeof N_VOIC[0]) - 1);
-            int mo = lv_clamp(p[P_CMOOD], 0, (int)(sizeof N_CMOOD / sizeof N_CMOOD[0]) - 1);
-            int cx = lv_clamp(p[P_CCMPX], 0, (int)(sizeof N_CCMPX / sizeof N_CCMPX[0]) - 1);
-            char b[40]; b[0] = 0;
-            lv_str_cat(b, sizeof b, "CHORD KEYS  ");
-            lv_str_cat(b, sizeof b, N_CHRD[ch]);
-            vg_text(b, 28, 54, VG_MED, col, VG_LEFT);
-            b[0] = 0; lv_str_cat(b, sizeof b, "VOICING  "); lv_str_cat(b, sizeof b, N_VOIC[vo]);
-            vg_text(b, 28, 84, VG_MED, UFG, VG_LEFT);
-            b[0] = 0; lv_str_cat(b, sizeof b, "PROG  "); lv_str_cat(b, sizeof b, N_CMOOD[mo]);
-            lv_str_cat(b, sizeof b, " · "); lv_str_cat(b, sizeof b, N_CCMPX[cx]);
-            vg_text(b, 28, 114, VG_MED, UDIM, VG_LEFT);
-            vg_text("PADS: 1-8 PROGRESSION · 9-16 STRUM", 28, 148, VG_SMALL, UMUTED, VG_LEFT);
+            lv_draw_chord_page();
         }
         break;
     case PG_FX:
@@ -1563,79 +2269,47 @@ static void lv_draw_visual(void)
             vg_round(VX0, VY0, VW0, VH0, 8, UCELL);
             int it = lv_clamp(p[P_ITYPE], 0, (int)(sizeof N_ITYPE / sizeof N_ITYPE[0]) - 1);
             char b[32]; b[0] = 0;
-            lv_str_cat(b, sizeof b, "INSERT  ");
-            lv_str_cat(b, sizeof b, N_ITYPE[it]);
-            vg_text("INSERT TYPE", 28, 54, VG_SMALL, UDIM, VG_LEFT);
-            vg_text(b, 28, 78, VG_BIG, col, VG_LEFT);
-            vg_text(it ? "encoders: TYPE · A · B · C" : "TYPE OFF", 28, 130, VG_MED, UDIM, VG_LEFT);
+            lv_str_cat(b, sizeof b, "INSERT  "); lv_str_cat(b, sizeof b, N_ITYPE[it]);
+            vg_text("INSERT TYPE", VX0 + 16, VY0 + 10, VG_SMALL, UDIM, VG_LEFT);
+            vg_text(b, VX0 + 16, VY0 + 32, VG_BIG, col, VG_LEFT);
+            vg_text(it ? "encoders: TYPE · A · B · C" : "TYPE OFF", VX0 + 16, VY0 + 84, VG_MED, UDIM, VG_LEFT);
         } else if (lv_sub == 3) {
             vg_round(VX0, VY0, VW0, VH0, 8, UCELL);
             int it = lv_clamp(p[P_ITYPE], 0, (int)(sizeof N_ITYPE / sizeof N_ITYPE[0]) - 1);
             char b[40]; b[0] = 0;
-            lv_str_cat(b, sizeof b, "INSERT  ");
-            lv_str_cat(b, sizeof b, N_ITYPE[it]);
-            vg_text("INSERT 2", 28, 54, VG_SMALL, UDIM, VG_LEFT);
-            vg_text(b, 28, 78, VG_BIG, col, VG_LEFT);
-            int bx = 60, bw = 360, by = 140, bh = 22;
+            lv_str_cat(b, sizeof b, "INSERT  "); lv_str_cat(b, sizeof b, N_ITYPE[it]);
+            vg_text("INSERT 2", VX0 + 16, VY0 + 10, VG_SMALL, UDIM, VG_LEFT);
+            vg_text(b, VX0 + 16, VY0 + 32, VG_BIG, col, VG_LEFT);
+            int bx = VX0 + 24, bw = VW0 - 48, by = VY0 + 104, bh = 22;
             vg_round(bx, by, bw, bh, 6, UTROUGH);
             int fw = (int)(k[0].norm * (float)bw + 0.5f);
             if (fw > 2) vg_round(bx, by, fw, bh, 6, col);
             vg_text("DRY", bx, by - 20, VG_SMALL, UDIM, VG_LEFT);
             vg_text("WET", bx + bw, by - 20, VG_SMALL, UDIM, VG_RIGHT);
             vg_text(k[0].value, bx + bw / 2, by - 22, VG_MED, UFG, VG_CENTER);
-        } else if (lv_sub == 4) {
-            lv_draw_fx_delay();
-        } else if (lv_sub == 5) {
-            lv_draw_fx_reverb();
-        } else if (lv_sub == 6) {
-            lv_draw_fx_chorus();
-        } else if (lv_sub == 7) {
-            lv_draw_fx_sidechain();
-        } else {
-            lv_draw_meters(k, col);
-        }
+        } else if (lv_sub == 4) lv_draw_fx_delay();
+        else if (lv_sub == 5) lv_draw_fx_reverb();
+        else if (lv_sub == 6) lv_draw_fx_chorus();
+        else if (lv_sub == 7) lv_draw_fx_sidechain();
+        else lv_draw_meters(k, col);
         break;
     case PG_SEQ:
         lv_draw_seq_grid();
         break;
-    case PG_MIX: {
-        for (int t = 0; t < NTRK; t++) {
-            int y = MIX_Y0 + t * MIX_STEP;
-            int on = t == song.sel, mu = trk[t].p[P_MUTE] != 0;
-            int so = (lv_solo_mask >> t) & 1u;
-            uint32_t tc = LV_TRK_RGB[t];
-            vg_round(10, y, 460, MIX_H, 4, on ? UCELL2 : UCELL);
-            if (on) vg_frame(10, y, 460, MIX_H, 1, tc);
-            char l[2]; if (t == NPART) { l[0] = 'D'; l[1] = 0; } else { l[0] = (char)('1' + t); l[1] = 0; }
-            vg_text(l, 28, y + 3, VG_MED, mu ? URED : tc, VG_CENTER);
-            const engine_t *e = ENGINES[trk[t].eng_req % NENGINES];
-            vg_text(e->name, 46, y + 5, VG_SMALL, mu ? UMUTED : UFG, VG_LEFT);
-            int lvl = trk[t].p[P_LEVEL];
-            vg_round(160, y + 4, 190, 5, 2, UTROUGH);
-            if (lvl > 0) vg_round(160, y + 4, lvl * 190 / 127, 5, 2, mu ? UMUTED : tc);
-            int pk = trk[t].peak, ph = 0;
-            if (pk > 0) { int a = pk; while (ph < 10 && a > 64) { a >>= 1; ph++; } }
-            vg_round(160, y + 12, 190, 5, 2, UTROUGH);
-            if (ph > 0) vg_round(160, y + 12, ph * 190 / 10, 5, 2, ph > 8 ? URED : UGREEN);
-            vg_round(MIX_MUTE_X, y + 2, MIX_BTN_W, 16, 3, mu ? URED : UCELL2);
-            vg_text("M", MIX_MUTE_X + MIX_BTN_W / 2, y + 4, VG_MED, mu ? 0x111214 : UDIM, VG_CENTER);
-            vg_round(MIX_SOLO_X, y + 2, MIX_BTN_W, 16, 3, so ? UYELLOW : UCELL2);
-            vg_text("S", MIX_SOLO_X + MIX_BTN_W / 2, y + 4, VG_MED, so ? 0x111214 : UDIM, VG_CENTER);
-        }
-        break; }
+    case PG_MIX:
+        if (lv_sub & 1) lv_draw_mix_fx(); else lv_draw_mix_levels();
+        break;
     case PG_GLOBAL:
         if (lv_sub == 0) {
             char b[16];
             vg_round(VX0, VY0, VW0, VH0, 8, UCELL);
-            vg_text("TEMPO", 28, 50, VG_MED, UDIM, VG_LEFT);
+            vg_text("TEMPO", VX0 + 16, VY0 + 10, VG_MED, UDIM, VG_LEFT);
             vg_itoa(song.g[G_BPM], b);
-            vg_text(b, 240, 76, VG_HUGE, song.playing ? UGREEN : UFG, VG_CENTER);
-            vg_text("BPM", 340, 108, VG_MED, UDIM, VG_LEFT);
-            vg_text(song.playing ? "PLAYING" : "STOPPED", 462, 52, VG_MED, song.playing ? UGREEN : UMUTED, VG_RIGHT);
-            vg_text(song.g[G_CLOCK] ? "CLOCK: EXT" : "CLOCK: INTERNAL", 462, 162, VG_MED, UDIM, VG_RIGHT);
-        } else {
-            lv_draw_meters(k, col);
-        }
+            vg_text(b, VCX, VY0 + 38, VG_HUGE, song.playing ? UGREEN : UFG, VG_CENTER);
+            vg_text("BPM", VX0 + VW0 - 74, VY0 + 76, VG_MED, UDIM, VG_LEFT);
+            vg_text(song.playing ? "PLAYING" : "STOPPED", VX0 + VW0 - 12, VY0 + 12, VG_MED, song.playing ? UGREEN : UMUTED, VG_RIGHT);
+            vg_text(song.g[G_CLOCK] ? "CLOCK: EXT" : "CLOCK: INTERNAL", VX0 + VW0 - 12, VY0 + 130, VG_MED, UDIM, VG_RIGHT);
+        } else lv_draw_meters(k, col);
         break;
     default: break;
     }
@@ -1645,50 +2319,61 @@ static void lv_draw_cards(void)
 {
     lv_knob_t k[4];
     lv_get_knobs(k);
+    uint32_t bc = (lv_page == PG_PATCH || lv_page == PG_PERF) ? lv_page_col() : lv_eng_col(lv_eng_of((int)song.sel));
     for (int i = 0; i < 4; i++) {
         if (!k[i].kind && !(k[i].label && k[i].label[0])) continue;
-        int x = 10 + i * 115, cx = x + 57;
-        vg_round(x + 2, CARD_Y, 111, CARD_H, 6, UCELL);
-        if (k[i].label && k[i].label[0]) vg_text(k[i].label, cx, CARD_Y + 2, VG_MED, UDIM, VG_CENTER);
+        int x = CARD_X(i), cx = x + CARD_W / 2;
+        vg_round(x, CARD_Y, CARD_W, CARD_H, 6, UCELL);
+        vg_rect(x + 6, CARD_Y + 1, 16, 2, bc);
+        if (k[i].label && k[i].label[0]) vg_text(k[i].label, cx, CARD_Y + 3, VG_SMALL, UDIM, VG_CENTER);
         if (k[i].value[0]) {
             int vw = vg_text_width(k[i].value, VG_BIG);
             int uw = k[i].unit[0] ? vg_text_width(k[i].unit, VG_SMALL) : 0;
             int total = vw + (uw ? 4 + uw : 0);
             int sx = cx - total / 2;
             if (sx < x + 5) sx = x + 5;
-            vg_text(k[i].value, sx, CARD_Y + 17, VG_BIG, UFG, VG_LEFT);
-            if (uw) vg_text(k[i].unit, sx + vw + 4, CARD_Y + 24, VG_SMALL, UDIM, VG_LEFT);
+            vg_text(k[i].value, sx, CARD_Y + 14, VG_BIG, UFG, VG_LEFT);
+            if (uw) vg_text(k[i].unit, sx + vw + 4, CARD_Y + 21, VG_SMALL, UDIM, VG_LEFT);
         }
-        int bx = x + 13, bw = 89, by = CARD_Y + 45;
-        vg_round(bx, by, bw, 5, 2, UTROUGH);
+        int bx = x + 10, bw = CARD_W - 20, by = CARD_Y + CARD_H - 8;
+        vg_round(bx, by, bw, 4, 2, UTROUGH);
         int fw = (int)(k[i].norm * (float)bw + 0.5f);
         if (fw < 0) fw = 0; if (fw > bw) fw = bw;
-        uint32_t bc = (lv_page == PG_PATCH || lv_page == PG_PERF) ? lv_page_col() : LV_TRK_RGB[song.sel % NTRK];
         if (k[i].bipolar) {
             int mid = bw / 2;
-            if (fw >= mid) vg_round(bx + mid, by, fw - mid, 5, 2, bc);
-            else { int w2 = mid - fw; vg_round(bx + fw, by, w2, 5, 2, bc); }
+            if (fw >= mid) vg_round(bx + mid, by, fw - mid, 4, 2, bc);
+            else { int w2 = mid - fw; vg_round(bx + fw, by, w2, 4, 2, bc); }
         } else if (fw > 0) {
-            vg_round(bx, by, fw, 5, 2, bc);
+            vg_round(bx, by, fw, 4, 2, bc);
         }
         vibe_led_ring(VE_1 + i, k[i].norm, k[i].bipolar);
         vibe_link_encoder(VE_1 + i, k[i].label ? k[i].label : "", k[i].value);
     }
     vibe_link_page(lv_page_title());
-    vibe_link_encoder(VE_A, lv_page == PG_SEQ ? "STEP" : "TRACK", "");
-    vibe_link_encoder(VE_B, lv_page == PG_SEQ ? "NOTE" : "SOUND", "");
+    if (lv_page == PG_ARP) {
+        char tv[16];
+        vg_itoa(lv_clamp((int)TSEL->arp_strum, 0, 100), tv); lv_str_cat(tv, sizeof tv, "%");
+        vibe_link_encoder(VE_A, "STRUM", tv);
+        tv[0] = 0; vg_itoa(lv_clamp((int)TSEL->p[P_APROB] * 100 / 127, 0, 100), tv); lv_str_cat(tv, sizeof tv, "%");
+        vibe_link_encoder(VE_B, "PROB", tv);
+    } else {
+        vibe_link_encoder(VE_A, lv_page == PG_SEQ ? "STEP" : "TRACK", "");
+        vibe_link_encoder(VE_B, lv_page == PG_SEQ ? "NOTE" : "SOUND", "");
+    }
     vibe_link_encoder(VE_DATA, "PAT", "");
 }
 
 static void lv_draw_softkeys(void)
 {
-    const char *const *lbl = lv_shift ? LV_SOFT_SH : LV_SOFT;
+    char lbl[6][8];
+    for (int i = 0; i < 6; i++) lv_str_cpy(lbl[i], sizeof lbl[i], lv_shift ? LV_SOFT_SH[i] : LV_SOFT[i]);
+    if (lv_page == PG_MIX) lv_str_cpy(lbl[0], sizeof lbl[0], (lv_sub & 1) ? "M-FX" : "MIX");
     uint32_t mask = (lv_page == PG_MIX ? 1u : 0u) | (lv_page == PG_PAT ? 2u : 0u) | (lv_page == PG_GLOBAL ? 32u : 0u);
-    vg_rect(0, 282, VIBE_SCREEN_W, 38, 0x0E1220);
+    vg_rect(0, 288, VIBE_SCREEN_W, 32, 0x0E1220);
     for (int i = 0; i < 6; i++) {
         int x = 40 + i * 80, on = (int)((mask >> i) & 1u);
-        vg_round(x - 37, 286, 74, 30, 5, on ? UACC : UCELL2);
-        vg_text(lbl[i], x, 293, VG_MED, on ? 0x111214 : UFG, VG_CENTER);
+        vg_round(x - 37, 291, 74, 26, 5, on ? UACC : UCELL2);
+        vg_text(lbl[i], x, 296, VG_MED, on ? 0x111214 : UFG, VG_CENTER);
         vibe_label(VB_F1 + i, lbl[i]);
     }
     for (int i = 0; i < 6; i++) vibe_label(VB_K1 + i, LV_KEY_NAME[i]);
@@ -1700,14 +2385,36 @@ static void lv_draw_toast(void)
     if (fm1_ms - lv_toast_ms > 1600u) { lv_toast_buf[0] = 0; return; }
     int w = vg_text_width(lv_toast_buf, VG_MED) + 28;
     if (w > 440) w = 440;
-    vg_round(240 - w / 2, 186, w, 26, 6, UACC);
-    vg_text(lv_toast_buf, 240, 191, VG_MED, 0x111214, VG_CENTER);
+    vg_round(240 - w / 2, VY1 - 44, w, 26, 6, UACC);
+    vg_text(lv_toast_buf, 240, VY1 - 39, VG_MED, 0x111214, VG_CENTER);
 }
 
 static void lv_draw_leds(void)
 {
     int npads = lv_dev.pads >= 16 && lv_dev.pads <= VIBE_PADS_MAX ? lv_dev.pads : 16;
-    if (lv_page == PG_SEQ) {
+    if (lv_perf_modal) {
+        for (int p = 0; p < npads; p++) {
+            int q = p & 15;
+            uint32_t c = LV_PERF_RGB; float v = 0.12f;
+            if (!lv_perf_bank) {
+                if (q < (int)PF_M1) {
+                    int on = (int)((perf_latched >> q) & 1u);
+                    int ok = (int)((perf_avail() >> q) & 1u);
+                    c = on ? LV_PERF_RGB : (ok ? UCELL2 : UMUTED);
+                    v = on ? 1.0f : 0.18f;
+                } else if (q == 14) { c = UYELLOW; v = 0.5f; }
+                else { c = URED; v = 0.8f; }
+            } else {
+                if (q < NTRK) {
+                    int on = (int)((perf_latched >> (PF_M1 + q)) & 1u);
+                    c = on ? URED : LV_TRK_RGB[q]; v = on ? 1.0f : 0.22f;
+                } else if (q == 14) { c = UYELLOW; v = 0.5f; }
+                else if (q == 15) { c = URED; v = 0.8f; }
+                else { c = 0x000000; v = 0.0f; }
+            }
+            vibe_led_pad(p, c, v);
+        }
+    } else if (lv_page == PG_SEQ) {
         int drum = drum_track(TSEL);
         int bank = (lv_cursor / 16) * 16;
         for (int p = 0; p < npads; p++) {
@@ -1721,7 +2428,7 @@ static void lv_draw_leds(void)
         }
     } else if (lv_page == PG_MIX) {
         for (int p = 0; p < npads; p++) {
-            if (p < NTRK) vibe_led_pad(p, trk[p].p[P_MUTE] ? URED : LV_TRK_RGB[p],
+            if (p < NTRK) vibe_led_pad(p, trk[p].p[P_MUTE] ? URED : lv_eng_col(lv_eng_of(p)),
                                        (trk[p].p[P_MUTE] || (song.sel == p)) ? 1.0f : 0.22f);
             else if (p < 2 * NTRK) vibe_led_pad(p, UYELLOW, ((lv_solo_mask >> (p - NTRK)) & 1u) ? 1.0f : 0.10f);
             else vibe_led_pad(p, 0x000000, 0.0f);
@@ -1731,11 +2438,11 @@ static void lv_draw_leds(void)
             int held = 0;
             for (int i = 0; i < LV_HOLDS; i++)
                 if (lv_holds[i].active && lv_holds[i].kind == 1 && lv_holds[i].src == (uint8_t)p) held = 1;
-            vibe_led_pad(p, LV_TRK_RGB[song.sel % NTRK], held ? 1.0f : 0.12f);
+            vibe_led_pad(p, lv_eng_col(lv_eng_of((int)song.sel)), held ? 1.0f : 0.12f);
         }
     }
     for (int i = 0; i < 6; i++) {
-        int on = (lv_page == PG_SOUND + i);
+        int on = (lv_page == PG_SOUND + i) && !lv_perf_modal;
         vibe_led_button(VB_K1 + i, LV_KEY_RGB[i], on ? 1.0f : 0.15f);
     }
     vibe_led_button(VB_PLAY, UGREEN, song.playing ? 1.0f : 0.0f);
@@ -1745,27 +2452,98 @@ static void lv_draw_leds(void)
     vibe_led_button(VB_F6, UACC, lv_page == PG_GLOBAL ? 1.0f : 0.15f);
 }
 
+/* ---- shared actions for touch / FOCUS ---- */
+static void lv_section_press(int sec)
+{
+    if (sec >= 0 && sec < 6) lv_tab_press(sec);
+    else if (sec == 6) {
+        if (lv_page == PG_PATCH) lv_sub = (uint8_t)((lv_sub + 1u) % (uint32_t)NMACROS);
+        else lv_set_page(PG_PATCH, 0);
+    } else if (sec == 7) lv_open_perf_modal();
+}
+static void lv_perf_pad_action(int p)
+{
+    if (p < 0) return;
+    p &= 15;
+    if (!lv_perf_bank) {
+        if (p < (int)PF_M1) perf_press((uint32_t)p, 1);
+        else if (p == 14) lv_perf_bank = 1;
+        else if (p == 15) lv_perf_reset_latched();
+    } else {
+        if (p < NTRK) perf_press((uint32_t)(PF_M1 + p), 1);
+        else if (p == 14) lv_perf_bank = 0;
+        else if (p == 15) lv_perf_reset_latched();
+    }
+}
+static void lv_smp_cycle_zoom(void)
+{
+    smp_ui_t *u = &smp_ui[lv_smp_part()];
+    if (u->zoom >= 256u) { u->zoom = 16u; u->view = 0; return; }
+    uint32_t oldspan = lv_smp_view_span(), view = lv_smp_view_start();
+    uint32_t center = view + oldspan / 2;
+    uint16_t nz = u->zoom < 32u ? 32u : u->zoom < 64u ? 64u : u->zoom < 128u ? 128u : 256u;
+    u->zoom = nz;
+    uint32_t ns = lv_smp_view_span();
+    int32_t nv = (int32_t)center - (int32_t)(ns / 2);
+    if (nv < 0) nv = 0;
+    if (nv > (int32_t)(65535u - ns)) nv = (int32_t)(65535u - ns);
+    u->view = (uint16_t)nv;
+}
+static int lv_sampler_page(void) { return lv_page == PG_SOUND && lv_sub == 4 && lv_is_sampler_track(); }
+
 /* ---- FOCUS registration ---- */
 #define FO_PAGE 1
-#define FO_TAB 10        /* 10..17: 8 nav sections */
-#define FO_TRK 20        /* 20..27: NTRK track letters */
-#define FO_PAT 30
-#define FO_CHIP 40       /* 40..47: nav sub-pages */
-#define FO_MIXM 50       /* 50..57 */
-#define FO_MIXS 60       /* 60..67 */
-#define FO_MIXROW 70     /* 70..77 */
-#define FO_STEPTOG 80
-#define FO_PATROW 90     /* 90..102: 13 factory patterns */
-#define FO_MACRO_SRC 110
-#define FO_MACRO_ROW 111 /* 111..113 */
-#define FO_MACRO_TRK 114 /* 114..116 */
-#define FO_MACRO_DEST 117/* 117..119 */
-#define FO_PERF_FX 120   /* 120..133: 14 live FX */
-#define FO_PERF_MUTE 134 /* 134..141: NTRK live mutes */
-#define FO_PERF_RESET 142
+#define FO_TAB 10        /* 10..17: 8 nav sections / rail sections */
+#define FO_TRK 20        /* 20..27: track select */
+#define FO_ARROW 28      /* 28..35: track dropdown arrows */
+#define FO_PAT 40
+#define FO_CHIP 50       /* 50..57: nav sub-pages */
+#define FO_MIXM 60       /* 60..67 */
+#define FO_MIXS 70       /* 70..77 */
+#define FO_MIXROW 80     /* 80..87 */
+#define FO_STEPTOG 90
+#define FO_PATROW 100    /* 100..112: 13 factory patterns */
+#define FO_MACRO_SRC 120
+#define FO_MACRO_ROW 121 /* 121..123 */
+#define FO_MACRO_TRK 124 /* 124..126 */
+#define FO_MACRO_DEST 127/* 127..129 */
+#define FO_TM_VOL 140
+#define FO_TM_PAN 141
+#define FO_TM_PREV 142
+#define FO_TM_NEXT 143
+#define FO_TM_MUTE 144
+#define FO_TM_SOLO 145
+#define FO_TM_CLOSE 146
+#define FO_PERF_CLOSE 150
+#define FO_PERF_PAD 151  /* 151..166 */
+#define FO_SMP_ZOOM 170
+#define FO_ARP_CELL 200  /* 200..311: 7 x 16 lane cells */
+
 static void lv_focus_register(void)
 {
-    vf_button(FO_PAGE, 52, 4, lv_header_page_w(), 22);
+    vf_button(FO_PAGE, 66, 1, lv_header_page_w(), 16);
+    if (lv_track_modal) {
+        int x, y, w, h;
+        lv_tm_vol_rect(&x, &y, &w, &h); vf_button(FO_TM_VOL, x, y, w, h);
+        lv_tm_pan_rect(&x, &y, &w, &h); vf_button(FO_TM_PAN, x, y, w, h);
+        lv_tm_prev_rect(&x, &y, &w, &h); vf_button(FO_TM_PREV, x, y, w, h);
+        lv_tm_next_rect(&x, &y, &w, &h); vf_button(FO_TM_NEXT, x, y, w, h);
+        lv_tm_mute_rect(&x, &y, &w, &h); vf_button(FO_TM_MUTE, x, y, w, h);
+        lv_tm_solo_rect(&x, &y, &w, &h); vf_button(FO_TM_SOLO, x, y, w, h);
+        lv_tm_close_rect(&x, &y, &w, &h); vf_button(FO_TM_CLOSE, x, y, w, h);
+        for (int i = 0; i < 6; i++) vf_key(VB_F1 + i, 40 + i * 80 - 37, 291, 74, 26);
+        return;
+    }
+    if (lv_perf_modal) {
+        int x, y, w, h;
+        lv_perf_close_rect(&x, &y, &w, &h); vf_button(FO_PERF_CLOSE, x, y, w, h);
+        for (int p = 0; p < 16; p++) {
+            lv_perf_pad_rect(p, &x, &y, &w, &h);
+            vf_button(FO_PERF_PAD + p, x, y, w, h);
+        }
+        for (int i = 0; i < 6; i++) vf_key(VB_F1 + i, 40 + i * 80 - 37, 291, 74, 26);
+        return;
+    }
     if (lv_nav_open) {
         for (int i = 0; i < LV_NSEC; i++) {
             int x, y, w, h; lv_nav_sec_rect(i, &x, &y, &w, &h);
@@ -1776,9 +2554,18 @@ static void lv_focus_register(void)
             int x, y, w, h; lv_nav_sub_rect(i, &x, &y, &w, &h);
             vf_button(FO_CHIP + i, x, y, w, h);
         }
+    } else {
+        for (int i = 0; i < LV_NSEC; i++) {
+            int x, y, w, h; lv_rail_sec_rect(i, &x, &y, &w, &h);
+            vf_button(FO_TAB + i, x, y, w, h);
+        }
+        for (int t = 0; t < NTRK; t++) {
+            int x, y, w, h; lv_rail_track_rect(t, &x, &y, &w, &h);
+            vf_button(FO_TRK + t, x, y, w - 18, h);
+            vf_button(FO_ARROW + t, x + w - 18, y, 18, h);
+        }
     }
-    for (int t = 0; t < NTRK; t++) vf_button(FO_TRK + t, lv_track_x(t) - 8, 2, 16, 26);
-    vf_button(FO_PAT, 278, 2, 58, 26);
+    vf_button(FO_PAT, 300, 1, 58, 16);
     if (lv_nav_open) {
         /* modal is open: leave the rest for after the choice */
     } else if (lv_page != PG_PAT) {
@@ -1786,13 +2573,15 @@ static void lv_focus_register(void)
         lv_get_knobs(fk);
         for (int i = 0; i < 4; i++)
             if (fk[i].kind || (fk[i].label && fk[i].label[0]))
-                vf_encoder(VE_1 + i, 10 + i * 115 + 4, CARD_Y, 107, CARD_H);
+                vf_encoder(VE_1 + i, CARD_X(i) + 2, CARD_Y, CARD_W - 4, CARD_H);
         if (lv_page == PG_MIX) {
             for (int t = 0; t < NTRK; t++) {
                 int y = MIX_Y0 + t * MIX_STEP;
-                vf_button(FO_MIXROW + t, 12, y, 340, MIX_H);
-                vf_button(FO_MIXM + t, MIX_MUTE_X, y + 2, MIX_BTN_W, 16);
-                vf_button(FO_MIXS + t, MIX_SOLO_X, y + 2, MIX_BTN_W, 16);
+                vf_button(FO_MIXROW + t, VX0 + 4, y, VW0 - 8, MIX_H - 2);
+                if (!(lv_sub & 1)) {
+                    vf_button(FO_MIXM + t, MIX_MUTE_X, y + 1, MIX_BTN_W, 16);
+                    vf_button(FO_MIXS + t, MIX_SOLO_X, y + 1, MIX_BTN_W, 16);
+                }
             }
         }
         if (lv_page == PG_SEQ && lv_sub == 0 && vf_active()) vf_button(FO_STEPTOG, VX0, VY0, VW0, VH0);
@@ -1809,18 +2598,16 @@ static void lv_focus_register(void)
                 vf_button(FO_MACRO_DEST + d, x, y, w, h);
             }
         }
-        if (lv_page == PG_PERF) {
-            int x, y, w, h;
-            lv_perf_reset_rect(&x, &y, &w, &h);
-            vf_button(FO_PERF_RESET, x, y, w, h);
-            for (int e = 0; e < (int)PF_M1; e++) {
-                lv_perf_fx_rect(e, &x, &y, &w, &h);
-                vf_button(FO_PERF_FX + e, x, y, w, h);
-            }
-            for (int t = 0; t < NTRK; t++) {
-                lv_perf_mute_rect(t, &x, &y, &w, &h);
-                vf_button(FO_PERF_MUTE + t, x, y, w, h);
-            }
+        if (lv_page == PG_ARP && lv_sub == 0) {
+            for (int lane = 0; lane < 7; lane++)
+                for (int c = 0; c < 16; c++) {
+                    int x, y, w, h; lv_arp_cell_rect(lane, c, &x, &y, &w, &h);
+                    vf_button(FO_ARP_CELL + lane * 16 + c, x, y, w, h);
+                }
+        }
+        if (lv_sampler_page()) {
+            int x, y, w, h; lv_smp_zoom_rect(&x, &y, &w, &h);
+            vf_button(FO_SMP_ZOOM, x, y, w, h);
         }
     } else {
         for (int i = 0; i < (int)NPATTERNS && i < 14; i++) {
@@ -1828,13 +2615,17 @@ static void lv_focus_register(void)
             vf_button(FO_PATROW + i, x, y, w, h);
         }
     }
-    for (int i = 0; i < 6; i++) vf_key(VB_F1 + i, 40 + i * 80 - 37, 286, 74, 30);
+    for (int i = 0; i < 6; i++) vf_key(VB_F1 + i, 40 + i * 80 - 37, 291, 74, 26);
 }
 static void lv_focus_press(int id)
 {
     if (id == FO_PAGE) lv_nav_manual(lv_nav_open ? 0 : 1);
-    else if (id >= FO_TAB && id < FO_TAB + LV_NSEC) lv_nav_choose_section(id - FO_TAB);
+    else if (id >= FO_TAB && id < FO_TAB + LV_NSEC) {
+        if (lv_nav_open) lv_nav_choose_section(id - FO_TAB);
+        else lv_section_press(id - FO_TAB);
+    }
     else if (id >= FO_TRK && id < FO_TRK + NTRK) lv_select_track(id - FO_TRK);
+    else if (id >= FO_ARROW && id < FO_ARROW + NTRK) lv_track_modal_open(id - FO_ARROW);
     else if (id == FO_PAT) lv_open_pat();
     else if (id >= FO_CHIP && id < FO_CHIP + 8) lv_nav_choose_sub(id - FO_CHIP);
     else if (id >= FO_MIXM && id < FO_MIXM + NTRK) {
@@ -1866,12 +2657,23 @@ static void lv_focus_press(int id)
         lv_macro_cycle_trk(id - FO_MACRO_TRK);
     } else if (id >= FO_MACRO_DEST && id < FO_MACRO_DEST + (int)NMACRO_DESTS) {
         lv_macro_cycle_dest(id - FO_MACRO_DEST);
-    } else if (id >= FO_PERF_FX && id < FO_PERF_FX + (int)PF_M1) {
-        perf_press((uint32_t)(id - FO_PERF_FX), 1);
-    } else if (id >= FO_PERF_MUTE && id < FO_PERF_MUTE + NTRK) {
-        perf_press((uint32_t)(PF_M1 + (id - FO_PERF_MUTE)), 1);
-    } else if (id == FO_PERF_RESET) {
-        lv_perf_reset_latched();
+    } else if (id == FO_TM_VOL) {
+        int v = (int)TSEL->p[P_LEVEL] + 16; if (v > 127) v = 0;
+        TSEL->p[P_LEVEL] = (int16_t)v;
+    } else if (id == FO_TM_PAN) {
+        int v = (int)TSEL->p[P_PAN] + 16; if (v > 63) v = -64;
+        TSEL->p[P_PAN] = (int16_t)v;
+    } else if (id == FO_TM_PREV) lv_cycle_track_engine(song.sel, -1);
+    else if (id == FO_TM_NEXT) lv_cycle_track_engine(song.sel, 1);
+    else if (id == FO_TM_MUTE) TSEL->p[P_MUTE] = (int16_t)!TSEL->p[P_MUTE];
+    else if (id == FO_TM_SOLO) { lv_solo_mask ^= (uint8_t)(1u << song.sel); perf_solo = lv_solo_mask; }
+    else if (id == FO_TM_CLOSE) lv_track_modal_close();
+    else if (id == FO_PERF_CLOSE) lv_close_perf_modal();
+    else if (id >= FO_PERF_PAD && id < FO_PERF_PAD + 16) lv_perf_pad_action(id - FO_PERF_PAD);
+    else if (id == FO_SMP_ZOOM) lv_smp_cycle_zoom();
+    else if (id >= FO_ARP_CELL && id < FO_ARP_CELL + 7 * 16) {
+        int n = id - FO_ARP_CELL;
+        lv_arp_toggle(n / 16, n % 16);
     }
 }
 
@@ -1879,6 +2681,7 @@ void vibe_on_draw(uint16_t *fb)
 {
     lv_daw_sync_all();
     lv_nav_expire();
+    lv_lp_poll();
     vg_begin(fb);
     lv_draw_bg();
     if (lv_help) {
@@ -1891,9 +2694,12 @@ void vibe_on_draw(uint16_t *fb)
         vf_end(UACC);
         return;
     }
+    lv_draw_rail();
     lv_draw_header();
     lv_draw_visual();
     if (lv_page != PG_PAT) lv_draw_cards();
+    if (lv_track_modal) lv_draw_track_modal();
+    if (lv_perf_modal) lv_draw_perf_modal();
     lv_draw_nav_popup();
     lv_draw_softkeys();
     lv_draw_toast();
@@ -1925,16 +2731,21 @@ static uint8_t lv_pad_note(int pad)
         static const uint8_t N[8] = {36, 38, 39, 42, 46, 45, 37, 56};
         return N[pad & 7];
     }
+    if (lv_is_sampler_track()) return (uint8_t)(pad & 15);   /* unified SAMPLER: pads always trigger slices */
     return (uint8_t)lv_clamp(48 + pad, 0, 127);
 }
 
 static void lv_pad_event(int pad, int down, float vel)
 {
     if (pad < 0) return;
+    if (lv_perf_modal) {
+        if (down) lv_perf_pad_action(pad & 15);
+        return;
+    }
+    if (lv_track_modal) return;
     if (lv_page == PG_SEQ) {
         if (!down) return;
         if (pad >= 16) {
-            /* bigger grids: pads 16.. map to steps directly */
             lv_cursor = (uint8_t)(pad % NSTEP);
             lv_step_toggle(song.sel, lv_cursor, lv_drum_lane);
             return;
@@ -1958,6 +2769,7 @@ static void lv_pad_event(int pad, int down, float vel)
         int track = song.sel;
         uint8_t note = lv_pad_note(pad);
         uint8_t kind = (uint8_t)((lv_shift && !drum_track(TSEL)) ? 3 : 1);
+        if (lv_is_sampler_track() && !drum_track(TSEL)) kind = 3;   /* single slice note, never a chord */
         if (pad < VIBE_PADS_MAX) lv_pad_kind[pad] = kind;
         lv_q_note(kind, (uint8_t)pad, (uint8_t)track, note, 1, vel > 0.01f ? vel : 0.9f);
     } else {
@@ -1995,17 +2807,30 @@ static void lv_button_event(const vibe_event *e)
 {
     int id = e->id;
     if (id == VB_SHIFT) { lv_shift = e->down ? 1 : 0; return; }
-    if (!e->down) return;
+    if (!e->down) {
+        if ((id >= VB_K1 && id < VB_K1 + 6) || (id >= VB_F1 && id < VB_F1 + 6)) lv_lp_release(id);
+        return;
+    }
+    int lp_ok = (id >= VB_K1 && id < VB_K1 + 6) || (id >= VB_F1 && id < VB_F1 + 6);
+    if (lp_ok) lv_lp_track(id);
     if (lv_help) {
         if (id == VB_HOME || id == VB_RETURN || id == VB_MENU) lv_help = 0;
         return;
     }
+    if (lv_track_modal) {
+        if (id == VB_RETURN || id == VB_HOME) lv_track_modal_close();
+        else if (id == VB_F3) lv_cycle_track_engine(song.sel, -1);
+        else if (id == VB_F4) lv_cycle_track_engine(song.sel, 1);
+        else if (id == VB_F5 && lv_shift) { if (lv_store_load(0)) lv_toast("STATE LOADED"); else lv_toast("NO SAVED STATE"); }
+        return;
+    }
+    if (lv_perf_modal && id == VB_RETURN) { lv_close_perf_modal(); return; }
     switch (id) {
     case VB_K1: case VB_K2: case VB_K3: case VB_K4: case VB_K5: case VB_K6:
         lv_tab_press(id - VB_K1);
         break;
     case VB_F1:
-        if (lv_page == PG_MIX) lv_set_page(PG_START, 0);
+        if (lv_page == PG_MIX) lv_sub = (uint8_t)((lv_sub + 1u) & 1u);
         else lv_set_page(PG_MIX, 0);
         break;
     case VB_F2:
@@ -2039,7 +2864,10 @@ static void lv_button_event(const vibe_event *e)
         lv_help = !lv_help;
         break;
     case VB_RETURN:
-        if (lv_page == PG_PAT) lv_close_pat();
+        if (lv_help) lv_help = 0;
+        else if (lv_nav_open) lv_nav_manual(0);
+        else if (lv_perf_modal) lv_close_perf_modal();
+        else if (lv_page == PG_PAT) lv_close_pat();
         else lv_set_page(PG_START, 0);
         break;
     case VB_ENTER:
@@ -2081,11 +2909,8 @@ static void lv_button_event(const vibe_event *e)
         }
         break;
     case VB_OCT_DOWN:
-    case VB_OCT_UP: {
-        int o = lv_shift ? 1 : 1;
-        (void)o;
-        /* the SDK moves the keys' octave; the button still arrives for display / shift use */
-        break; }
+    case VB_OCT_UP:
+        break;
     case VB_X1: case VB_X1 + 1: case VB_X1 + 2: case VB_X1 + 3:
         if (lv_page != PG_PAT && lv_page != PG_SEQ) {
             lv_knob_reset(id - VB_X1);
@@ -2119,6 +2944,15 @@ static void lv_encoder_event(int id, float val)
     if (s == 0) return;
     if (id >= VE_X1 && id < VE_X1 + 4) id = id - VE_X1;   /* extra encoders 1-4 shortcut the page knobs */
     if (id >= VE_X1) return;
+    if (lv_track_modal) {
+        if (id == VE_1) TSEL->p[P_LEVEL] = (int16_t)lv_clamp((int)TSEL->p[P_LEVEL] + s * (lv_shift ? 1 : 2), 0, 127);
+        else if (id == VE_2) TSEL->p[P_PAN] = (int16_t)lv_clamp((int)TSEL->p[P_PAN] + s * (lv_shift ? 1 : 2), -64, 63);
+        else if (id == VE_3) lv_cycle_track_engine(song.sel, -1);
+        else if (id == VE_4) lv_cycle_track_engine(song.sel, 1);
+        else if (id == VE_A) lv_select_track(((int)song.sel + (s > 0 ? 1 : -1) + NTRK) % NTRK);
+        else if (id == VE_B) lv_cycle_preset(TSEL, s);
+        return;
+    }
     if (id <= VE_4) {
         if (lv_page == PG_PAT) {
             lv_pat_list_sel = (uint8_t)(((int)lv_pat_list_sel + (s > 0 ? 1 : -1) + (int)NPATTERNS) % (int)NPATTERNS);
@@ -2127,7 +2961,10 @@ static void lv_encoder_event(int id, float val)
             lv_knob_turn(id, s);
         }
     } else if (id == VE_A) {
-        if (lv_page == PG_SEQ) {
+        if (lv_page == PG_ARP) {
+            int v = lv_clamp((int)TSEL->arp_strum + s * (lv_shift ? 1 : 2), 0, 100);
+            TSEL->arp_strum = (uint8_t)v;
+        } else if (lv_page == PG_SEQ) {
             int len = lv_clamp(TSEL->p[P_SLEN], 1, NSTEP);
             int c = (int)lv_cursor + (s > 0 ? 1 : -1);
             if (lv_page == PG_SEQ && !drum_track(TSEL)) {
@@ -2145,7 +2982,9 @@ static void lv_encoder_event(int id, float val)
             lv_select_track(t);
         }
     } else if (id == VE_B) {
-        if (lv_page == PG_SEQ) lv_step_note_edit(s);
+        if (lv_page == PG_ARP) {
+            TSEL->p[P_APROB] = (int16_t)lv_clamp((int)TSEL->p[P_APROB] + s * (lv_shift ? 2 : 4), 0, 127);
+        } else if (lv_page == PG_SEQ) lv_step_note_edit(s);
         else lv_cycle_preset(TSEL, s);
     } else if (id == VE_DATA) {
         if (lv_page == PG_PAT) {
@@ -2157,10 +2996,156 @@ static void lv_encoder_event(int id, float val)
     }
 }
 
+/* ---- touch: handles, pinch zoom, modals, rail, pages ---- */
+static uint8_t lv_tm_drag = 0;
+static int16_t lv_touch_btn_id = -1;
+
+static void lv_tm_set_vol(int x)
+{
+    int rx, ry, rw, rh; lv_tm_vol_rect(&rx, &ry, &rw, &rh);
+    int v = lv_clamp((x - rx) * 127 / (rw - 1), 0, 127);
+    TSEL->p[P_LEVEL] = (int16_t)v;
+}
+static void lv_tm_set_pan(int x)
+{
+    int rx, ry, rw, rh; lv_tm_pan_rect(&rx, &ry, &rw, &rh);
+    int v = lv_clamp(-64 + (x - rx) * 127 / (rw - 1), -64, 63);
+    TSEL->p[P_PAN] = (int16_t)v;
+}
+static void lv_smp_drag_move_x(int x)
+{
+    int wx, wy, ww, wh; lv_smp_wave_rect(&wx, &wy, &ww, &wh);
+    if (x < wx) x = wx;
+    if (x > wx + ww - 1) x = wx + ww - 1;
+    uint32_t norm = lv_smp_x_norm(x);
+    smp_ui_t *u = &smp_ui[lv_smp_part()];
+    if (lv_smp_drag == SMP_DRAG_TRIM0) {
+        int pct = (int)(((uint64_t)norm * 100u) / 65535u);
+        int mx = lv_clamp((int)TSEL->p[P_E6] - 1, 0, 99);
+        TSEL->p[P_E5] = (int16_t)lv_clamp(pct, 0, mx);
+    } else if (lv_smp_drag == SMP_DRAG_TRIM1) {
+        int pct = (int)(((uint64_t)norm * 100u) / 65535u);
+        int mn = lv_clamp((int)TSEL->p[P_E5] + 1, 1, 100);
+        TSEL->p[P_E6] = (int16_t)lv_clamp(pct, mn, 100);
+    } else if (lv_smp_drag == SMP_DRAG_SLICE) {
+        int i = lv_smp_drag_idx;
+        if (i < 1) i = 1;
+        if (i >= (int)u->nsl) i = (int)u->nsl - 1;
+        if (i >= 1 && i < (int)u->nsl) {
+            uint32_t lo = (uint32_t)u->cut[i - 1] + 64u, hi = (uint32_t)u->cut[i + 1] - 64u;
+            if (lo > hi) { lo = hi = u->cut[i]; }
+            u->cut[i] = (uint16_t)lv_clamp((int)norm, (int)lo, (int)hi);
+        }
+    } else if (lv_smp_drag == SMP_DRAG_SCRUB) {
+        uint32_t t0 = (uint32_t)lv_clamp((int)TSEL->p[P_E5], 0, 100) * 65535u / 100u;
+        uint32_t t1 = (uint32_t)lv_clamp((int)TSEL->p[P_E6], 0, 100) * 65535u / 100u;
+        if (t1 <= t0) t1 = t0 + 1u;
+        int pct = 0;
+        if (norm <= t0) pct = 0;
+        else if (norm >= t1) pct = 100;
+        else pct = (int)(((uint64_t)(norm - t0) * 100u) / (t1 - t0));
+        u->scrub = (uint8_t)lv_clamp(pct, 0, 100);
+        u->scrub_hold = 70;
+    } else if (lv_smp_drag == SMP_DRAG_PAN) {
+        uint32_t span = (uint32_t)lv_smp_span0;
+        int span2 = (int)span;
+        int dx = lv_smp_drag_x - x;
+        int32_t nv = (int32_t)lv_smp_view0 + dx * span2 / (ww > 1 ? ww - 1 : 1);
+        if (nv < 0) nv = 0;
+        if (nv > (int32_t)(65535u - span)) nv = (int32_t)(65535u - span);
+        u->view = (uint16_t)nv;
+    }
+}
+static void lv_smp_drag_start(int x)
+{
+    lv_smp_drag = SMP_DRAG_NONE;
+    smp_ui_t *u = &smp_ui[lv_smp_part()];
+    uint32_t view = lv_smp_view_start(), span = lv_smp_view_span();
+    uint32_t t0 = (uint32_t)lv_clamp((int)TSEL->p[P_E5], 0, 100) * 65535u / 100u;
+    uint32_t t1 = (uint32_t)lv_clamp((int)TSEL->p[P_E6], 0, 100) * 65535u / 100u;
+    if (t1 <= t0) t1 = 65535u;
+    int ns = lv_clamp((int)u->nsl, 1, (int)SMP_UI_SLICES);
+    int mode = lv_clamp((int)TSEL->p[P_E1], 0, SMP_NMODE - 1);
+    int best = 99;
+    int wx, wy, ww, wh; lv_smp_wave_rect(&wx, &wy, &ww, &wh);
+    if (mode == SMP_SCRUB) {
+        uint32_t sp = (uint32_t)lv_clamp((int)u->scrub, 0, 100);
+        uint32_t sn = t0 + (uint32_t)(((uint64_t)(t1 - t0) * sp) / 100u);
+        int px = lv_smp_norm_x(sn, view, span), d = x > px ? x - px : px - x;
+        if (px < wx + 8) px = wx + 8;
+        if (px > wx + ww - 9) px = wx + ww - 9;
+        d = x > px ? x - px : px - x;
+        if (d <= 14) { lv_smp_drag = SMP_DRAG_SCRUB; best = d; }
+    }
+    if (lv_smp_drag == SMP_DRAG_NONE && t0 >= view && t0 <= view + span) {
+        int px = lv_smp_norm_x(t0, view, span), d = x > px ? x - px : px - x;
+        if (d <= 10) { lv_smp_drag = SMP_DRAG_TRIM0; best = d; }
+    }
+    if (lv_smp_drag == SMP_DRAG_NONE && t1 >= view && t1 <= view + span) {
+        int px = lv_smp_norm_x(t1, view, span), d = x > px ? x - px : px - x;
+        if (d <= 10 && d < best) { lv_smp_drag = SMP_DRAG_TRIM1; best = d; }
+    }
+    if (lv_smp_drag == SMP_DRAG_NONE) {
+        int bi = -1, bd = 9;
+        for (int i = 1; i < ns; i++) {
+            uint32_t cut = u->cut[i];
+            if (cut < view || cut > view + span) continue;
+            int px = lv_smp_norm_x(cut, view, span), d = x > px ? x - px : px - x;
+            if (d < bd) { bd = d; bi = i; }
+        }
+        if (bi >= 0) { lv_smp_drag = SMP_DRAG_SLICE; lv_smp_drag_idx = (uint8_t)bi; }
+    }
+    if (lv_smp_drag == SMP_DRAG_NONE) {
+        if (mode == SMP_SCRUB) lv_smp_drag = SMP_DRAG_SCRUB;
+        else {
+            lv_smp_drag = SMP_DRAG_PAN;
+            lv_smp_drag_x = x;
+            lv_smp_view0 = (int)view;
+            lv_smp_span0 = (int)span;
+        }
+    }
+    if (lv_smp_drag == SMP_DRAG_SCRUB) lv_smp_drag_move_x(x);
+}
+
 static void lv_touch_down(int x, int y)
 {
     lv_nav_expire();
     if (lv_help) return;
+    if (lv_track_modal) {
+        int rx, ry, rw, rh;
+        lv_tm_close_rect(&rx, &ry, &rw, &rh);
+        if (x >= rx && x < rx + rw && y >= ry && y < ry + rh) { lv_track_modal_close(); return; }
+        lv_tm_vol_rect(&rx, &ry, &rw, &rh);
+        if (x >= rx - 8 && x < rx + rw + 8 && y >= ry - 4 && y < ry + rh + 4) {
+            lv_tm_drag = 1; lv_tm_set_vol(x); return;
+        }
+        lv_tm_pan_rect(&rx, &ry, &rw, &rh);
+        if (x >= rx - 8 && x < rx + rw + 8 && y >= ry - 4 && y < ry + rh + 4) {
+            lv_tm_drag = 2; lv_tm_set_pan(x); return;
+        }
+        lv_tm_prev_rect(&rx, &ry, &rw, &rh);
+        if (x >= rx && x < rx + rw && y >= ry && y < ry + rh) { lv_cycle_track_engine(song.sel, -1); return; }
+        lv_tm_next_rect(&rx, &ry, &rw, &rh);
+        if (x >= rx && x < rx + rw && y >= ry && y < ry + rh) { lv_cycle_track_engine(song.sel, 1); return; }
+        lv_tm_mute_rect(&rx, &ry, &rw, &rh);
+        if (x >= rx && x < rx + rw && y >= ry && y < ry + rh) { TSEL->p[P_MUTE] = (int16_t)!TSEL->p[P_MUTE]; return; }
+        lv_tm_solo_rect(&rx, &ry, &rw, &rh);
+        if (x >= rx && x < rx + rw && y >= ry && y < ry + rh) { lv_solo_mask ^= (uint8_t)(1u << song.sel); perf_solo = lv_solo_mask; return; }
+        if (x < TM_X || x >= TM_X + TM_W || y < TM_Y || y >= TM_Y + TM_H) lv_track_modal_close();
+        return;
+    }
+    if (lv_perf_modal) {
+        int rx, ry, rw, rh;
+        lv_perf_close_rect(&rx, &ry, &rw, &rh);
+        if (x >= rx && x < rx + rw && y >= ry && y < ry + rh) { lv_close_perf_modal(); return; }
+        if (x >= PM_X && x < PM_X + PM_W && y >= PM_Y && y < PM_Y + PM_H) {
+            int p = lv_perf_pad_hit(x, y);
+            if (p >= 0) lv_perf_pad_action(p);
+            return;
+        }
+        lv_close_perf_modal();
+        return;
+    }
     if (lv_header_page_hit(x, y)) {
         lv_nav_manual(lv_nav_open ? 0 : 1);
         return;
@@ -2175,8 +3160,20 @@ static void lv_touch_down(int x, int y)
         lv_nav_manual(0);
         return;
     }
-    int tr = lv_track_at(x, y);
-    if (tr >= 0) { lv_select_track(tr); return; }
+    int sec = lv_rail_sec_at(x, y);
+    if (sec >= 0) {
+        lv_section_press(sec);
+        lv_lp_track(100 + sec);
+        lv_touch_btn_id = (int16_t)(100 + sec);
+        return;
+    }
+    int arrow = 0;
+    int tr = lv_rail_track_at(x, y, &arrow);
+    if (tr >= 0) {
+        if (arrow) lv_track_modal_open(tr);
+        else lv_select_track(tr);
+        return;
+    }
     if (lv_pat_open_at(x, y)) { lv_open_pat(); return; }
     if (lv_page == PG_PAT) {
         for (int i = 0; i < (int)NPATTERNS && i < 14; i++) {
@@ -2208,21 +3205,129 @@ static void lv_touch_down(int x, int y)
         if (y >= MIX_Y0 && y < MIX_Y0 + NTRK * MIX_STEP) {
             int t = (y - MIX_Y0) / MIX_STEP;
             int ry = MIX_Y0 + t * MIX_STEP;
-            if (y < ry + MIX_H) {
-                if (x >= MIX_MUTE_X && x < MIX_MUTE_X + MIX_BTN_W && y >= ry + 2 && y < ry + 18)
-                    trk[t].p[P_MUTE] = (int16_t)!trk[t].p[P_MUTE];
-                else if (x >= MIX_SOLO_X && x < MIX_SOLO_X + MIX_BTN_W && y >= ry + 2 && y < ry + 18) {
-                    lv_solo_mask ^= (uint8_t)(1u << t);
-                    perf_solo = lv_solo_mask;
-                } else lv_select_track(t);
+            if (y < ry + MIX_H - 2) {
+                if (!(lv_sub & 1)) {
+                    if (x >= MIX_MUTE_X && x < MIX_MUTE_X + MIX_BTN_W && y >= ry + 1 && y < ry + 17)
+                        trk[t].p[P_MUTE] = (int16_t)!trk[t].p[P_MUTE];
+                    else if (x >= MIX_SOLO_X && x < MIX_SOLO_X + MIX_BTN_W && y >= ry + 1 && y < ry + 17) {
+                        lv_solo_mask ^= (uint8_t)(1u << t);
+                        perf_solo = lv_solo_mask;
+                    } else lv_select_track(t);
+                } else {
+                    lv_select_track(t);
+                    static const uint16_t FXP[4] = {P_DUCK, P_CHOR, P_DLY, P_REV};
+                    int f = (x - (VX0 + 116)) / 76;
+                    int bx = VX0 + 116 + f * 76;
+                    if (f >= 0 && f < 4 && x >= bx && x < bx + 50) {
+                        int v = lv_clamp((x - bx) * 127 / 50, 0, 127);
+                        trk[t].p[FXP[f]] = (int16_t)v;
+                    }
+                }
             }
         }
         return;
     }
+    if (lv_page == PG_ARP && lv_sub == 0) {
+        int lane, step;
+        if (lv_arp_cell_hit(x, y, &lane, &step)) { lv_arp_toggle(lane, step); return; }
+    }
+    if (lv_sampler_page()) {
+        int zx, zy, zw, zh; lv_smp_zoom_rect(&zx, &zy, &zw, &zh);
+        if (x >= zx && x < zx + zw && y >= zy && y < zy + zh) { lv_smp_cycle_zoom(); return; }
+        int wx, wy, ww, wh; lv_smp_wave_rect(&wx, &wy, &ww, &wh);
+        if (x >= wx && x < wx + ww && y >= wy && y < wy + wh) {
+            if (lv_touch_contacts == 1u && fm1_ms - lv_pinch_t < 800u) {
+                lv_tp_x[1] = x; lv_tp_y[1] = y;
+                lv_touch_contacts = 2u;
+                lv_pinch_last = (lv_tp_x[0] > lv_tp_x[1] ? lv_tp_x[0] - lv_tp_x[1] : lv_tp_x[1] - lv_tp_x[0]) +
+                                (lv_tp_y[0] > lv_tp_y[1] ? lv_tp_y[0] - lv_tp_y[1] : lv_tp_y[1] - lv_tp_y[0]);
+                if (lv_pinch_last < 24) lv_pinch_last = 24;
+                lv_smp_drag = SMP_DRAG_NONE;
+                return;
+            }
+            lv_touch_contacts = 1u;
+            lv_tp_x[0] = x; lv_tp_y[0] = y;
+            lv_pinch_t = fm1_ms;
+            lv_smp_drag_start(x);
+            return;
+        }
+        return;
+    }
+    if (lv_page == PG_PATCH) {
+        int x0, y0, w0, h0;
+        lv_macro_src_rect(&x0, &y0, &w0, &h0);
+        if (x >= x0 && x < x0 + w0 && y >= y0 && y < y0 + h0) { lv_macro_cycle_src(); return; }
+        for (int d = 0; d < (int)NMACRO_DESTS; d++) {
+            int rx, ry, rw, rh; lv_macro_row_rect(d, &rx, &ry, &rw, &rh);
+            if (x < rx || x >= rx + rw || y < ry || y >= ry + rh) continue;
+            lv_macro_trk_rect(d, &x0, &y0, &w0, &h0);
+            if (x >= x0 && x < x0 + w0 && y >= y0 && y < y0 + h0) { lv_macro_cycle_trk(d); return; }
+            lv_macro_dest_rect(d, &x0, &y0, &w0, &h0);
+            if (x >= x0 && x < x0 + w0 && y >= y0 && y < y0 + h0) { lv_macro_cycle_dest(d); return; }
+            lv_macro_select_row(d);
+            return;
+        }
+        return;
+    }
+    if (lv_page == PG_PERF) lv_open_perf_modal();
+}
+
+static void lv_touch_move(int x, int y)
+{
+    if (lv_track_modal) {
+        if (lv_tm_drag == 1) lv_tm_set_vol(x);
+        else if (lv_tm_drag == 2) lv_tm_set_pan(x);
+        return;
+    }
+    if (lv_perf_modal) return;
+    if (lv_sampler_page() && lv_touch_contacts >= 2u) {
+        int d0 = (x > lv_tp_x[0] ? x - lv_tp_x[0] : lv_tp_x[0] - x) + (y > lv_tp_y[0] ? y - lv_tp_y[0] : lv_tp_y[0] - y);
+        int d1 = (x > lv_tp_x[1] ? x - lv_tp_x[1] : lv_tp_x[1] - x) + (y > lv_tp_y[1] ? y - lv_tp_y[1] : lv_tp_y[1] - y);
+        if (d0 <= d1) { lv_tp_x[0] = x; lv_tp_y[0] = y; }
+        else { lv_tp_x[1] = x; lv_tp_y[1] = y; }
+        int dx = lv_tp_x[0] > lv_tp_x[1] ? lv_tp_x[0] - lv_tp_x[1] : lv_tp_x[1] - lv_tp_x[0];
+        int dy = lv_tp_y[0] > lv_tp_y[1] ? lv_tp_y[0] - lv_tp_y[1] : lv_tp_y[1] - lv_tp_y[0];
+        int dist = dx + dy;
+        if (dist < 24) dist = 24;
+        int wx, wy, ww, wh; lv_smp_wave_rect(&wx, &wy, &ww, &wh);
+        smp_ui_t *u = &smp_ui[lv_smp_part()];
+        uint32_t oldspan = lv_smp_view_span();
+        uint32_t view = lv_smp_view_start();
+        int cx = (lv_tp_x[0] + lv_tp_x[1]) / 2;
+        if (cx < wx) cx = wx;
+        if (cx > wx + ww - 1) cx = wx + ww - 1;
+        uint32_t center_norm = view + (uint32_t)(((uint64_t)(cx - wx) * oldspan) / (uint32_t)(ww - 1));
+        uint32_t nz = (uint32_t)u->zoom * (uint32_t)dist / (uint32_t)(lv_pinch_last > 0 ? lv_pinch_last : 24);
+        if (nz < 16u) nz = 16u;
+        if (nz > 256u) nz = 256u;
+        if (nz != u->zoom) {
+            u->zoom = (uint16_t)nz;
+            uint32_t ns = lv_smp_view_span();
+            int32_t nv = (int32_t)center_norm - (int32_t)(((uint64_t)(cx - wx) * ns) / (uint32_t)(ww - 1));
+            if (nv < 0) nv = 0;
+            if (nv > (int32_t)(65535u - ns)) nv = (int32_t)(65535u - ns);
+            u->view = (uint16_t)nv;
+        }
+        lv_pinch_last = dist;
+        return;
+    }
+    if (lv_sampler_page() && lv_smp_drag != SMP_DRAG_NONE) lv_smp_drag_move_x(x);
+}
+
+static void lv_touch_up(int x, int y)
+{
+    (void)x; (void)y;
+    if (lv_touch_btn_id >= 0) { lv_lp_release(lv_touch_btn_id); lv_touch_btn_id = -1; }
+    if (lv_track_modal) { lv_tm_drag = 0; return; }
+    if (lv_perf_modal) return;
+    if (lv_touch_contacts) { lv_touch_contacts = 0; lv_smp_drag = SMP_DRAG_NONE; }
+    lv_smp_drag = SMP_DRAG_NONE;
+    lv_tm_drag = 0;
 }
 
 void vibe_on_event(const vibe_event *e)
 {
+    lv_lp_poll();
     int fid = -1;
     int r = vf_event(e, &fid);
     if (r == VF_PRESS) {
@@ -2250,6 +3355,8 @@ void vibe_on_event(const vibe_event *e)
         break; }
     case VIBE_EV_TOUCH:
         if (e->id == VIBE_TOUCH_DOWN) lv_touch_down(VIBE_TOUCH_X(e), VIBE_TOUCH_Y(e));
+        else if (e->id == VIBE_TOUCH_MOVE) lv_touch_move(VIBE_TOUCH_X(e), VIBE_TOUCH_Y(e));
+        else if (e->id == VIBE_TOUCH_UP) lv_touch_up(VIBE_TOUCH_X(e), VIBE_TOUCH_Y(e));
         break;
     case VIBE_EV_PARAM:
         lv_daw_from_host(e->id, e->value);

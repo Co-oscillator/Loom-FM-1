@@ -271,9 +271,86 @@ static void arp_rnd_init(uint32_t trk_idx)
         arp_rnd_pat[trk_idx][s] = (uint8_t)(rng() & 0xFFu);
 }
 
+/* Multi-lane arp strum queue (LoomPi): stacked lane notes spread across the step. Kept beside track_t
+ * so only the audio flow touches it. */
+typedef struct {
+    uint8_t active, idx, n;
+    uint8_t note[7];
+    uint32_t gap, timer;
+} arp_strum_q_t;
+static arp_strum_q_t arp_strum_q[NTRK];
+static void arp_strum_clear(track_t *t)
+{
+    arp_strum_q_t *q = &arp_strum_q[trk_index(t)];
+    q->active = 0; q->idx = q->n = 0; q->timer = 0;
+}
+static void arp_strum_note(track_t *t, uint8_t note)
+{
+    uint32_t slot = 0;
+    if (!t->arp_note) {
+        t->arp_note = note;
+    } else {
+        for (slot = 0; slot < 6u; slot++)
+            if (!t->arp_ch[slot]) break;
+        if (slot >= 6u) return;
+        t->arp_ch[slot] = note;
+    }
+    if (rec_on(t)) rec_note(t, note, 100);
+    seq_note_on(t, note, 100);
+}
+static void arp_strum_tick(track_t *t, uint32_t n)
+{
+    arp_strum_q_t *q = &arp_strum_q[trk_index(t)];
+    if (!q->active) return;
+    while (q->active && q->idx < q->n) {
+        if (q->timer > n) { q->timer -= n; return; }
+        n -= q->timer;
+        q->timer = 0;
+        uint8_t note = q->note[q->idx++];
+        if (q->idx >= q->n) q->active = 0;
+        else q->timer = q->gap;
+        arp_strum_note(t, note);
+        if (!q->active) { q->idx = q->n = 0; return; }
+        if (n == 0) return;
+    }
+}
+static void arp_strum_fill(track_t *t, const uint8_t *notes, uint32_t cnt, uint32_t period)
+{
+    arp_strum_q_t *q = &arp_strum_q[trk_index(t)];
+    uint32_t st = (uint32_t)clamp((int32_t)t->arp_strum, 0, 100);
+    arp_strum_clear(t);
+    if (cnt <= 1u || st == 0u) {
+        for (uint32_t i = 0; i < cnt; i++) arp_strum_note(t, notes[i]);
+        return;
+    }
+    uint32_t spread = (period * st) / 100u;
+    uint32_t gate = period * (uint32_t)clamp((int32_t)t->p[P_AGATE], 1, 127) / 128u;
+    if (spread > (gate / 4u) * 3u) spread = (gate / 4u) * 3u;
+    if (spread < 2u) {
+        for (uint32_t i = 0; i < cnt; i++) arp_strum_note(t, notes[i]);
+        return;
+    }
+    uint32_t gap = spread / (cnt - 1u);
+    if (!gap) gap = 1u;
+    arp_strum_note(t, notes[0]);
+    for (uint32_t i = 1; i < cnt; i++) q->note[i - 1u] = notes[i];
+    q->n = (uint8_t)(cnt - 1u);
+    q->idx = 0;
+    q->gap = gap;
+    q->timer = gap;
+    q->active = 1;
+}
+static uint32_t arp_any_ch(const track_t *t)
+{
+    uint32_t v = 0;
+    for (uint32_t i = 0; i < 6u; i++) v |= t->arp_ch[i];
+    return v;
+}
 static void arp_forget(track_t *t)               /* (its notes ended otherwise: trk_all_off) */
 {
-    t->arp_note = t->arp_ch[0] = t->arp_ch[1] = t->arp_ch[2] = 0;
+    t->arp_note = 0;
+    for (uint32_t i = 0; i < 6u; i++) t->arp_ch[i] = 0;
+    arp_strum_clear(t);
     t->arp_pstep = 0;                            /* Loom: the pattern starts with the chord */
     t->arp_mode_seen = 0xFFu;                    /* .. and RNDP draws a new pattern for it */
 }
@@ -283,7 +360,7 @@ static void arp_forget(track_t *t)               /* (its notes ended otherwise: 
 static __attribute__((noinline)) void arp_chord_off(track_t *t, int rec)   /* the other notes end */
 {
     uint32_t i;
-    for (i = 0; i < 3u; i++)
+    for (i = 0; i < 6u; i++)
         if (t->arp_ch[i]) {
             if (rec)
                 rec_release(t, t->arp_ch[i]);
@@ -316,7 +393,8 @@ static __attribute__((noinline)) void arp_chord(track_t *t, const uint32_t *list
 
 static void arp_silence(track_t *t)              /* the sounding arp note(s) end */
 {
-    if (t->arp_ch[0] | t->arp_ch[1] | t->arp_ch[2])
+    arp_strum_clear(t);
+    if (arp_any_ch(t))
         arp_chord_off(t, 0);
     seq_note_off(t, t->arp_note);
     t->arp_note = 0;
@@ -324,7 +402,8 @@ static void arp_silence(track_t *t)              /* the sounding arp note(s) end
 
 static void arp_off(track_t *t)                  /* the sounding arp note(s) end (a recorded one too) */
 {
-    if (t->arp_ch[0] | t->arp_ch[1] | t->arp_ch[2])
+    arp_strum_clear(t);
+    if (arp_any_ch(t))
         arp_chord_off(t, rec_on(t));
     seq_note_off(t, t->arp_note);
     if (rec_on(t))
@@ -432,7 +511,7 @@ static int click_wanted(void)                  /* CLICK REC: while a track is ar
  * since the keys were pressed, exactly the list of held[] as before */
 static uint32_t arp_list(const track_t *t, uint32_t *list, uint32_t *cnt)
 {
-    uint32_t i, j, n = 0, x, s, last = 0, len = 0, o;
+    uint32_t i, j, n = 0, x, s, len = 0, o;
 
     if (!t->nheld) {
         *cnt = 0;
@@ -496,7 +575,6 @@ static uint32_t arp_list(const track_t *t, uint32_t *list, uint32_t *cnt)
                 continue;
             x = (uint32_t)clamp((int32_t)x + dt[i], 0, 127);
         }
-        last = x;
         for (j = 0; j < n && list[j] != x; j++)
             ;
         if (j == n)
@@ -529,7 +607,7 @@ static __attribute__((noinline)) void arp_fire(track_t *t, uint32_t period)
 {
     uint32_t cnt, list[64], len, j;
     if (!(len = arp_list(t, list, &cnt))) {        /* (every key silent now: QNT WHITE's black keys) */
-        if (t->arp_note)
+        if (t->arp_note || arp_any_ch(t))
             arp_off(t);
         return;
     }
@@ -538,43 +616,46 @@ static __attribute__((noinline)) void arp_fire(track_t *t, uint32_t period)
         if (t->p[P_AMODE] == AM_RNDP)
             arp_rnd_init(trk_index(t));
     }
-    if (t->p[P_AMODE] == AM_PAT) {                      /* Loom: the pattern decides the rhythm and the note */
-        uint8_t c = t->arp_pat[t->arp_pstep & 15u];
-        t->arp_pstep = (uint8_t)((t->arp_pstep + 1u) & 15u);
-        if (!(c & 0x80u)) {                             /* a rest: silent, the walk holds where it is */
-            if (t->arp_note)
-                arp_off(t);
-            return;
-        }
-        t->arp_idx++;
-        j = (uint32_t)(((int32_t)(t->arp_idx - 1u) + (int32_t)(c & 15u) - 8) % (int32_t)len);
-        j = (uint32_t)(((int32_t)j + (int32_t)len) % (int32_t)len);
-    } else {
-        t->arp_idx++;
-        j = arp_pick(t, list, len);
+    uint8_t stp = (uint8_t)(t->arp_pstep & 15u);
+    t->arp_pstep = (uint8_t)((t->arp_pstep + 1u) & 15u);
+    uint8_t mask = (uint8_t)(t->arp_pat[stp] & 0x7Fu);
+    if (!mask) {                                    /* empty multi-lane step: silent, walk holds */
+        if (t->arp_note || arp_any_ch(t))
+            arp_off(t);
+        return;
     }
+    t->arp_idx++;
+    j = arp_pick(t, list, len);
     arp_viz_len = (uint8_t)(len > 64u ? 64u : len);
     for (uint32_t k = 0; k < arp_viz_len; k++)
         arp_viz_notes[k] = (uint8_t)list[k];
     arp_viz_pos = (uint8_t)j;
     arp_viz_cur = (uint8_t)list[j];
-    if (t->arp_note)
+    if (t->arp_note || arp_any_ch(t))
         arp_off(t);
     if ((uint32_t)(rng() & 127u) <= (uint32_t)t->p[P_APROB]) {
-        t->arp_off = period * (uint32_t)t->p[P_AGATE] / 128u;
-        t->arp_note = (uint8_t)list[j];
+        static const int8_t lane_off[7] = {3, 2, 1, 0, -1, -2, -3};   /* +3 +2 +1 Rt -1 -2 -3 */
+        uint8_t notes[7], uniq[7];
+        uint32_t nn = 0, un = 0;
+        for (uint32_t l = 0; l < 7u; l++) {
+            if (!(mask & (uint8_t)(1u << l))) continue;
+            int32_t idx = ((int32_t)j + (int32_t)lane_off[l]) % (int32_t)len;
+            if (idx < 0) idx += (int32_t)len;
+            uint8_t nt = (uint8_t)list[(uint32_t)idx];
+            uint32_t u = 0;
+            for (; u < un; u++) if (uniq[u] == nt) break;
+            if (u == un && nn < 7u) { uniq[un++] = nt; notes[nn++] = nt; }
+        }
+        if (!nn) return;
         if (t->p[P_AWEIRD] > 0) {
             uint32_t w = (uint32_t)t->p[P_AWEIRD];
-            /* Weirdness note mutations: playful octave jumps based on weirdness */
-            if ((rng() % 256u) < w) {
-                uint32_t r = rng() & 1u;
-                if (r == 0 && t->arp_note <= 115) t->arp_note += 12;
-                else if (r == 1 && t->arp_note >= 24) t->arp_note -= 12;
+            if ((rng() % 256u) < w && notes[0] <= 115u) {
+                if (rng() & 1u) notes[0] += 12u;
+                else if (notes[0] >= 24u) notes[0] -= 12u;
             }
         }
-        if (rec_on(t))
-            rec_note(t, t->arp_note, 100);           /* recording: what the arp plays */
-        seq_note_on(t, t->arp_note, 100);
+        t->arp_off = period * (uint32_t)t->p[P_AGATE] / 128u;
+        arp_strum_fill(t, notes, nn, period);
     }
 }
 
@@ -582,6 +663,7 @@ static void arp_step(track_t *t, uint32_t n, uint32_t gate_n)
 {
     uint32_t period;
     int32_t sw;
+    arp_strum_tick(t, n);
     if (t->arp_note) {
         if (t->arp_off <= gate_n)
             arp_off(t);
@@ -589,7 +671,7 @@ static void arp_step(track_t *t, uint32_t n, uint32_t gate_n)
             t->arp_off -= gate_n;
     }
     if (!t->p[P_AMODE] || !t->nheld) {
-        if (!t->nheld && t->arp_note)
+        if (!t->nheld && (t->arp_note || arp_any_ch(t)))
             arp_off(t);
         return;
     }

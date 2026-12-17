@@ -358,7 +358,8 @@ typedef struct track {
     uint32_t arp_idx;
     uint8_t arp_note;            /* sounding arp note, 0 = none */
     uint8_t arp_walk;            /* WALK: the place in the note list it stands on */
-    uint8_t arp_ch[3];           /* CHORD: the other notes sounding with arp_note, 0 = none */
+    uint8_t arp_ch[6];           /* stacked arp lanes: the other notes sounding with arp_note, 0 = none */
+    uint8_t arp_strum;           /* multi-lane arp strum: 0..100 (% of the arp step between stacked notes) */
     uint8_t arp_last;            /* the mode a long [ARP] turned off (Loom): what turning it back on restores */
     uint8_t arp_pat[16];         /* Loom: the arp pattern, one byte a step. bit 7 = plays, bits 0..3 = the offset
                                   * from the walk (+8; -8..+7), a rest holds the walk where it is */
@@ -398,7 +399,7 @@ typedef struct track {
     int32_t dist_hp, dist_lp1, dist_lp2;   /* DIST insert state (fx.c) */
     uint8_t tail;                /* blocks to mix after the last voice (the DIST / INSERT tail) */
     uint8_t ins_run;             /* the INSERT still sounds (fx.c track_insert: its wet share above 0) */
-    uint8_t rsv_sz[13];          /* (sizeof(track_t) a multiple of 16: below) */
+    uint8_t rsv_sz[9];           /* (sizeof(track_t) a multiple of 16: below) */
     int16_t armp, aholdp;        /* P_AMODE / P_AHOLD as last seen by the ISR */
     /* engine switch (voice.c engine_block): the old engine's voices fade out, then it switches */
     uint8_t xf_on, xf;           /* fading; blocks of the fade still to render */
