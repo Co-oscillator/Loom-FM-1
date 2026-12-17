@@ -1792,64 +1792,70 @@ static void style_apply(void)
 }
 
 #ifdef FELUCCA_CTL
-/* Control-surface mode: the FM-1's local page and its knob assignments no longer apply — Loom
- * Android owns those knobs. Show the control-surface screen with K1..K4 (K5..K8 while SCL is
- * held as the shift). The local MENU / dialogs / NAME / count-in still draw over it (ui_draw_page
- * checks those before this), and the web editor's or a later SysEx label sync can extend this. */
+/* Control-surface mode: Loom Android owns the knobs, so the top cards show K1..K4 (K1S..K4S while
+ * SCL is held) in Loom's knob-label colours, and the footer keeps the mapping hint. The middle
+ * panel is still the current page's graph (draw_graph), so local pages remain readable; the
+ * local MENU / dialogs / NAME / count-in still draw over it (ui_draw_page checks those first). */
+#define CTL_CYAN RGB(0, 229, 255)                   /* Loom Android K1..K4 knob-label cyan */
+#define CTL_LAVENDER RGB(179, 136, 255)             /* Loom Android K1S..K4S shift-label lavender */
 static void draw_ctl_surface(void)
 {
     static uint32_t last_sig;
     uint32_t shift = (fm1_in.buttons >> panel.btn[B_SCL]) & 1u;
     uint32_t sig = shift * 3u + (uint32_t)ui_style * 17u + (uint32_t)settings.palette * 131u +
                    (uint32_t)ux.mono * 5u + (uint32_t)ux.light * 7u;
+    uint8_t prefs_save = ui_prefs;
+    uint16_t kc;
     uint32_t c;
-    if (!ui.force && sig == last_sig)
-        return;
-    last_sig = sig;
-    lcd_fill(0, 0, 240, 240, T_BG);
-    ui.head_sig = ~0u;
-    ui.foot_sig = ~0u;
-    /* header */
-    cv_begin(240, H_HEAD, T_BG);
-    GFX_HOOK_ALIGN(0, 0, 240, 0, AL_H, "control-surface header centred");
-    cv_text_in(0, HEAD_MY, 240, &AF_M, "LOOM CONTROL", T_THEME, T_BG);
-    cv_blit(0, Y_HEAD);
-    /* four knob cards: K1..K4, or K5..K8 while SCL (shift) is held */
-    for (c = 0; c < 4u; c++) {
-        char k[4] = {'K', (char)('1' + c + (shift ? 4u : 0u)), 0};
-        cv_begin(COL_W, COL_H, T_BG);
-        if (ux.style) {
-            cv_rrect(0, 0, COL_W, COL_H, 4, T_RULE, T_BG);
-            cv_rrect(1, 1, COL_W - 2, COL_H - 2, 3, T_SURF, T_RULE);
-        } else
-            cv_rrect(0, 0, COL_W, COL_H, 4, T_SURF, T_BG);
-        GFX_HOOK_ALIGN(0, 0, COL_W, COL_H, AL_HV, "control-surface knob label centred");
-        cv_text_in(0, CAP_IN(L, COL_H), COL_W, &AF_L, k, shift ? T_ACCENT : T_THEME, T_SURF);
-        cv_blit((uint32_t)CARD_X(c), Y_LABEL);
+    if (ui.force || sig != last_sig) {
+        draw_frame();
+        last_sig = sig;
+        kc = shift ? CTL_LAVENDER : CTL_CYAN;
+        /* header */
+        ui.head_sig = ~0u;
+        ui.foot_sig = ~0u;
+        cv_begin(240, H_HEAD, T_BG);
+        GFX_HOOK_ALIGN(0, 0, 240, 0, AL_H, "control-surface header centred");
+        cv_text_in(0, HEAD_MY, 240, &AF_M, "LOOM CONTROL", T_THEME, T_BG);
+        cv_blit(0, Y_HEAD);
+        /* four knob cards: K1..K4, or K1S..K4S while SCL (shift) is held */
+        for (c = 0; c < 4u; c++) {
+            char k[4] = {'K', (char)('1' + c), 0, 0};
+            if (shift)
+                k[2] = 'S';
+            cv_begin(COL_W, COL_H, T_BG);
+            if (ux.style) {
+                cv_rrect(0, 0, COL_W, COL_H, 4, T_RULE, T_BG);
+                cv_rrect(1, 1, COL_W - 2, COL_H - 2, 3, T_SURF, T_RULE);
+            } else
+                cv_rrect(0, 0, COL_W, COL_H, 4, T_SURF, T_BG);
+            GFX_HOOK_ALIGN(0, 0, COL_W, COL_H, AL_HV, "control-surface knob label centred");
+            cv_text_in(0, CAP_IN(L, COL_H), COL_W, &AF_L, k, kc, T_SURF);
+            cv_blit((uint32_t)CARD_X(c), Y_LABEL);
+        }
+        /* footer: the active knob mapping and SELECT's role */
+        cv_begin(240, H_FOOT, T_BG);
+        GFX_HOOK_ALIGN(0, 0, 240, 0, AL_H, "control-surface footer line 1 centered");
+        cv_text_in(0, 3, 240, &AF_S, shift ? "K1S-K4S = LOOM SHIFT KNOBS" : "K1-K4 = LOOM KNOBS", kc, T_BG);
+        GFX_HOOK_ALIGN(0, 0, 240, 0, AL_H, "control-surface footer line 2 centered");
+        cv_text_in(0, 19, 240, &AF_S, "SELECT = LOOM TRACK", T_MID, T_BG);
+        cv_blit(0, Y_FOOT);
     }
-    /* panel */
-    lcd_fill(0, Y_GRAPH, 240, H_GRAPH, T_BG);
-    cv_begin(228, H_GRAPH - 16u, T_BG);
-    if (ux.style) {
-        cv_rrect(0, 0, 228, H_GRAPH - 16u, 8, T_RULE, T_BG);
-        cv_rrect(1, 1, 226, H_GRAPH - 18u, 7, T_SURF, T_RULE);
-    } else
-        cv_rrect(0, 0, 228, H_GRAPH - 16u, 8, T_SURF, T_BG);
-    GFX_HOOK_ALIGN(0, 0, 228, 0, AL_H, "control-surface title centred");
-    cv_text_in(0, 10, 228, &AF_M, "CONTROL SURFACE", T_TEXT, T_SURF);
-    GFX_HOOK_ALIGN(0, 0, 228, 0, AL_H, "control-surface first line centred");
-    cv_text_in(0, 38, 228, &AF_S, "LOOM ANDROID", T_MID, T_SURF);
-    GFX_HOOK_ALIGN(0, 0, 228, 0, AL_H, "control-surface shift line centred");
-    cv_text_in(0, 62, 228, &AF_S, shift ? "SCL HELD: K5-K8" : "HOLD SCL: K5-K8",
-               shift ? T_ACCENT : T_MID, T_SURF);
-    cv_blit(6, Y_GRAPH + 8);
-    /* footer */
-    cv_begin(240, H_FOOT, T_BG);
-    GFX_HOOK_ALIGN(0, 0, 240, 0, AL_H, "control-surface footer line 1 centered");
-    cv_text_in(0, 3, 240, &AF_S, shift ? "K5-K8 = LOOM SHIFT KNOBS" : "K1-K4 = LOOM KNOBS", T_MID, T_BG);
-    GFX_HOOK_ALIGN(0, 0, 240, 0, AL_H, "control-surface footer line 2 centered");
-    cv_text_in(0, 19, 240, &AF_S, "SELECT = LOOM TRACK", T_MID, T_BG);
-    cv_blit(0, Y_FOOT);
+    /* middle: the current page's own graph/panel, in the standard card layout */
+    ui_prefs &= (uint8_t)~PREF_LARGE;
+    draw_graph();
+    ui_prefs = prefs_save;
+    if (ui.msg_t && !--ui.msg_t && ui.msg2[0]) {
+        str_cpy(ui.msg, ui.msg2, sizeof ui.msg);
+        ui.msg2[0] = 0;
+        ui.msg_t = 60;
+    }
+    if (ui.bpm_t)
+        ui.bpm_t--;
+    if (ui.hot_t)
+        ui.hot_t--;
+    if (ui.help_t)
+        ui.help_t--;
 }
 #endif
 
@@ -1908,13 +1914,6 @@ static void ui_draw_page(uint32_t counting)
         name_draw();
         return;
     }
-#ifdef FELUCCA_CTL
-    if (ctl_surface) {                                  /* Loom control surface owns the knobs */
-        draw_ctl_surface();
-        ui.force = 0;
-        return;
-    }
-#endif
     /* Apply Loom engine-themed neon colors */
     if (!ux.mono && !ux.light) {
         uint8_t cur_eng = eng_idx(TSEL->eng_req);
@@ -1929,6 +1928,18 @@ static void ui_draw_page(uint32_t counting)
             ui.force = 1;
         }
     }
+#ifdef FELUCCA_CTL
+    if (ctl_surface) {                                  /* Loom control surface owns the knobs */
+        if (!ui.home && !page_visible(ui.page)) {
+            ui.page = (uint8_t)page_first(FAM_EDIT);
+            page_entered();
+        }
+        cursor_fix();
+        draw_ctl_surface();
+        ui.force = 0;
+        return;
+    }
+#endif
     if (ui.layer) {                                     /* a layer's map over the page (ui_layer.c) */
         if (ui.force)
             draw_frame();

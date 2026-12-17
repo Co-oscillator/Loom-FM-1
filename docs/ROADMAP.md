@@ -41,7 +41,10 @@ Related documents:
 - [ ] Hardware check: FM-1 ARP/sequencer/SCl chord notes drive Loom with the local synth muted;
       SCL held + K1–K4 shifts Loom knobs without editing FM-1 scales (OCT± stay octaves).
 - [x] Param/FX coverage across the pre-assigned engine and pedal banks, except the
-      accepted 5-band EQ slider limitation below.
+      accepted 5-band EQ slider limitation below. Default Param banks are voice-first: each
+      oscillator/operator/drum voice is its own bank (Subtractive OSC 1/2/Sub, FM OP 1–6,
+      FM Drum and Analog Drum voices), and the bank arrows move to the next voice before
+      global boxes.
 - [x] Buttons and transport match the emulator/firmware contract on macOS Loom.
 
 ## Remaining features
@@ -53,8 +56,10 @@ Related documents:
 - [x] Add the **SysEx mode handshake** handler (`F0 7D 54 01 <mode> F7`) in firmware.
 - [x] Emit **track-select CC 30** from the SELECT encoder when control-surface mode is on
       (relative around 64; Loom wraps previous / next track; OCT− / OCT+ stay octave buttons).
-- [x] Control-surface **LOOM CONTROL** display: `K1`–`K4` knob labels, switching to `K5`–`K8`
-      while SCL (shift) is held. Android parameter names are not sent yet (fallback labels).
+- [x] Control-surface **LOOM CONTROL** display: cyan `K1`–`K4` knob labels, switching to lavender
+      `K1S`–`K4S` while SCL (shift) is held to match Loom Android; the middle keeps the current
+      page's graph/panel and the footer keeps the mapping hints. Android parameter names are not
+      sent yet (fallback labels).
 - [ ] Send the SysEx handshake from Loom Android/desktop when connecting to an FM-1.
 - [x] Verify on hardware: K1–K4 normal mappings, per-bank reassignment persistence,
       button mappings including SEQ, transport, SELECT track steps, boot persistence,
