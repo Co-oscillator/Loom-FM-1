@@ -11,9 +11,9 @@
 
 /* ------------------------------------------------------------ sizes --- */
 #define NVOICE 16                /* voices per part, and the budget shared by all melodic parts */
-#define NPART 7                  /* synth parts: tracks 1..7 */
-#define NDRUM_TRK 1              /* dedicated drum track: track 8 */
-#define NTRK (NPART + NDRUM_TRK) /* tracks: 8 tracks total (7 melodic + 1 drum) */
+#define NPART 8                  /* 8 freely assignable tracks (any engine on any track) */
+#define NDRUM_TRK 0              /* no dedicated drum track: DRUM is an engine like any other */
+#define NTRK NPART               /* tracks: 8 */
 #define NSTEP 64
 #define HALF_FRAMES 128          /* I2S half buffer: 2.9 ms at 44.1 kHz (a key waits 0..1 half, then plays 1 half later) */
 #ifndef FELUCCA_SLICE
@@ -399,7 +399,8 @@ typedef struct track {
     int32_t dist_hp, dist_lp1, dist_lp2;   /* DIST insert state (fx.c) */
     uint8_t tail;                /* blocks to mix after the last voice (the DIST / INSERT tail) */
     uint8_t ins_run;             /* the INSERT still sounds (fx.c track_insert: its wet share above 0) */
-    uint8_t rsv_sz[9];           /* (sizeof(track_t) a multiple of 16: below) */
+    uint8_t rsv_sz[8];           /* (sizeof(track_t) a multiple of 16: below) */
+    uint8_t bypass;              /* 1 = track completely off (greyed; audio/seq skipped) */
     int16_t armp, aholdp;        /* P_AMODE / P_AHOLD as last seen by the ISR */
     /* engine switch (voice.c engine_block): the old engine's voices fade out, then it switches */
     uint8_t xf_on, xf;           /* fading; blocks of the fade still to render */
@@ -446,7 +447,7 @@ typedef struct {
 void fx_sidechain_trigger(uint32_t lane, uint32_t vel);
 int32_t fx_sidechain_env(void);
 
-static track_t trk[NTRK];        /* the instrument: NPART melodic parts + dedicated DRUM track */
+static track_t trk[NTRK];        /* the instrument: 8 freely assignable tracks */
 static song_t song;
 #define TSEL (&trk[song.sel])    /* the selected track */
 

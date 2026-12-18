@@ -80,6 +80,8 @@ static uint32_t trk_midi_ch(uint32_t i)
  * voice.c (engine_block) directly, not here, so they are not sent twice. */
 static void seq_note_on(track_t *t, uint32_t note, uint32_t vel)
 {
+    if (t->bypass)
+        return;
     uint32_t mc = trk_midi_ch(trk_index(t));
     midi_out_event(0x09u | (0x90u | mc) << 8 | (note & 0x7Fu) << 16 | (vel > 127u ? 127u : vel) << 24);
     if (!ctl_surface)
@@ -882,6 +884,8 @@ static __attribute__((noinline)) void cin_keep(track_t *t, uint32_t note, uint32
 
 static void input_on(track_t *t, uint32_t note, uint32_t vel)
 {
+    if (t->bypass)
+        return;
     last_note = (uint8_t)note;
     if (cin_left)
         cin_keep(t, note, vel);
@@ -1768,13 +1772,15 @@ static void events_block(uint32_t n)
         seq_audition();                               /* (STEP PREVIEW: a step sounds, stopped) */
     chain_tick(seq_n);
     for (i = 0; i < NTRK; i++)
-        seq_tick(&trk[i], seq_n);
+        if (!trk[i].bypass)
+            seq_tick(&trk[i], seq_n);
     if (cin_flush)
         cin_record();
     if (song.playing)
         click_tick(seq_n);
     for (i = 0; i < NPART; i++)
-        arp_step(&trk[i], clock_mode ? seq_n : n, clock_mode && song.playing ? seq_n : n);
+        if (!trk[i].bypass)
+            arp_step(&trk[i], clock_mode ? seq_n : n, clock_mode && song.playing ? seq_n : n);
     beat_pos += clock_mode ? seq_n : n;               /* the beat the ARP LED flashes on (ui_leds) */
     if (beat_pos >= beat_samples()) {
         beat_pos -= beat_samples();

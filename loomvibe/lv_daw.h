@@ -22,7 +22,7 @@ static char lv_pgroup_pool[LV_MAXP][24];
 static int lv_nparam;
 
 static const vibe_card lv_editor_cards[] = {
-    { "SOUND", 12, "Loom engine, envelope, LFO, sends and mixer (T1-T7, DRM)" },
+    { "SOUND", 12, "Loom engine, envelope, LFO, sends and mixer (T1-T8 freely assignable)" },
     { "TEMPO", 6, "Tempo, swing, master and tune" },
     { "SYS", 6, "Click, count-in, routing, clock" },
     { "TAPE DELAY", 6, "Global tape echo (FX tab)" },
@@ -82,9 +82,9 @@ static void lv_add_track_param(uint32_t t, uint32_t id, const char *suffix)
     if (!d) return;
     char pid[20], name[24], group[24], tab[8];
     tab[0] = 'T'; tab[1] = (char)('1' + (int)t); tab[2] = 0;
-    if (t == NPART) { tab[0] = 'D'; tab[1] = 'R'; tab[2] = 'M'; tab[3] = 0; }
+    if (t == NTRK - 1u) { tab[0] = 'D'; tab[1] = 'R'; tab[2] = 'M'; tab[3] = 0; }
     char pfx[8]; pfx[0] = tab[0]; pfx[1] = tab[1]; pfx[2] = 0;
-    if (t == NPART) { pfx[0] = 'D'; pfx[1] = 'R'; pfx[2] = 'M'; pfx[3] = 0; }
+    if (t == NTRK - 1u) { pfx[0] = 'D'; pfx[1] = 'R'; pfx[2] = 'M'; pfx[3] = 0; }
     char us[16]; us[0] = '_'; lv_str_cpy(us + 1, 14, suffix);
     lv_mk_id(pid, tab[0] == 'D' ? "drm_" : "t", (int)t + 1, us);
     lv_mk_name(name, pfx, -1, d->label ? d->label : suffix);
@@ -100,7 +100,7 @@ static void lv_add_track_param_e(uint32_t t, uint32_t e)
     const param_desc_t *d = &en->edit[e];
     char pid[20], name[24], group[24], tab[8];
     tab[0] = 'T'; tab[1] = (char)('1' + (int)t); tab[2] = 0;
-    if (t == NPART) { tab[0] = 'D'; tab[1] = 'R'; tab[2] = 'M'; tab[3] = 0; }
+    if (t == NTRK - 1u) { tab[0] = 'D'; tab[1] = 'R'; tab[2] = 'M'; tab[3] = 0; }
     char suf[8]; suf[0] = 'e'; suf[1] = (char)('0' + (int)e); suf[2] = 0;
     char pfx[8];
     if (tab[0] == 'D') { pfx[0] = 'D'; pfx[1] = 'R'; pfx[2] = 'M'; pfx[3] = 0; }
@@ -147,10 +147,10 @@ static void lv_daw_init(void)
     for (uint32_t t = 0; t < NTRK; t++) {
         char tab[8], group[24], pid[20], name[24];
         tab[0] = 'T'; tab[1] = (char)('1' + (int)t); tab[2] = 0;
-        if (t == NPART) { tab[0] = 'D'; tab[1] = 'R'; tab[2] = 'M'; tab[3] = 0; }
+        if (t == NTRK - 1u) { tab[0] = 'D'; tab[1] = 'R'; tab[2] = 'M'; tab[3] = 0; }
         lv_mk_group(group, tab, "SOUND");
         char pfx[8];
-        if (t == NPART) { pfx[0] = 'D'; pfx[1] = 'R'; pfx[2] = 'M'; pfx[3] = 0; }
+        if (t == NTRK - 1u) { pfx[0] = 'D'; pfx[1] = 'R'; pfx[2] = 'M'; pfx[3] = 0; }
         else { pfx[0] = 'T'; pfx[1] = (char)('1' + (int)t); pfx[2] = 0; }
         /* mixer convention (SDK 11): mix_<n>_level / pan / mute / solo / arm */
         lv_mk_id(pid, "mix_", (int)t + 1, "_level"); lv_mk_name(name, pfx, -1, "LEVEL");

@@ -16,9 +16,9 @@
 static union {
     uint64_t align;
     uint8_t b[ENG_MEM_PART];
-} eng_mem[NPART] __attribute__((section(".pool")));
-static uint8_t eng_mem_owner[NPART];       /* engine index + 1 whose state is in the region, 0 = none (zeros) */
-#define ENG_MEM(p) ((void *)eng_mem[p].b)  /* part p's region (p < NPART) */
+} eng_mem[NTRK] __attribute__((section(".pool")));
+static uint8_t eng_mem_owner[NTRK];       /* engine index + 1 whose state is in the region, 0 = none (zeros) */
+#define ENG_MEM(p) ((void *)eng_mem[p].b)  /* part p's region (p < NTRK) */
 #define ENG_MEM_FITS(name, size) _Static_assert((size) <= ENG_MEM_PART, name " state over ENG_MEM_PART")
 
 #include "eng_analog.c"
@@ -111,7 +111,7 @@ static void eng_mem_claim(const track_t *t)
 {
     uint32_t p = (uint32_t)(t - trk), e, k, n;
     uint32_t *w;
-    if (p >= NPART)
+    if (p >= NTRK)
         return;
     e = eng_idx(t->engine);
     n = ENGINES[e]->mem;
@@ -182,38 +182,30 @@ static const uint8_t ENGINE_ORDER[NENG_SHOWN] = {
 
 /* the engines one can pick (engine 1 only with FELUCCA_FM4), in ENGINE_ORDER: eng_ok(e), the n-th of them
  * eng_vis(n), e's place among them eng_rank(e), the next / previous one eng_step(e, dir) (wraps).
- * Track 5 (song.sel >= NPART) is strictly DRUM; Tracks 1-4 are strictly Melodic (no DRUM). */
+ * Every track can pick every engine, including DRUM. */
 static int eng_ok(uint32_t e)
 {
-    if (song.sel >= NPART)
-        return e == ENGI_DRUM;
-    return e < NENGINES && (FELUCCA_FM4 || e != ENGI_DIGITAL) && e != ENGI_DRUM;
+    return e < NENGINES && (FELUCCA_FM4 || e != ENGI_DIGITAL);
 }
 
 static uint32_t eng_vis(uint32_t n)
 {
-    if (song.sel >= NPART)
-        return ENGI_DRUM;
-    return ENGINE_ORDER[n % (NENG_SHOWN - 1u)];
+    return ENGINE_ORDER[n % NENG_SHOWN];
 }
 
 static uint32_t eng_rank(uint32_t e)
 {
-    if (song.sel >= NPART)
-        return 0;
     if (!eng_ok(e))
         e = ENGI_ANALOG;
     uint32_t n;
-    for (n = 0; n < NENG_SHOWN - 1u && ENGINE_ORDER[n] != e; n++)
+    for (n = 0; n < NENG_SHOWN && ENGINE_ORDER[n] != e; n++)
         ;
-    return n < NENG_SHOWN - 1u ? n : 0u;
+    return n < NENG_SHOWN ? n : 0u;
 }
 
 static uint32_t eng_step(uint32_t e, int32_t dir)
 {
-    if (song.sel >= NPART)
-        return ENGI_DRUM;
-    uint32_t count = NENG_SHOWN - 1u;
+    uint32_t count = NENG_SHOWN;
     return ENGINE_ORDER[(eng_rank(e % NENGINES) + (dir > 0 ? 1u : count - 1u)) % count];
 }
 

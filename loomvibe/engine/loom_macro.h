@@ -26,8 +26,8 @@ enum {
 #define NMACRO_DESTS 3u
 
 /* Macro destination:
- * trk:  0..6: T1..T7, 7: DRM (NPART)
- * dest: 0: OFF, 1: PITCH, 2: CUT, 3: AMP, 4: PAN, 5: DLY, 6: REV, 7..14: E0..E7 (or LN0..LN7 on DRM)
+ * trk:  0..7: T1..T8 (any engine)
+ * dest: 0: OFF, 1: PITCH, 2: CUT, 3: AMP, 4: PAN, 5: DLY, 6: REV, 7..14: E0..E7 (or LN0..LN7 on DRUM-engine tracks)
  * amt:  -64 .. +63 (-100% .. +100%)
  */
 typedef struct {

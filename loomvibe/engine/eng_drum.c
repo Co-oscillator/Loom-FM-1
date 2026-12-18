@@ -59,7 +59,6 @@ typedef struct {
 } drum_lane_t;
 
 ENG_MEM_FITS("DRUM", sizeof(drum_lane_t) * DV_NLANE);
-static drum_lane_t drum_track_lanes[DV_NLANE];
 static uint8_t drum_mute[NTRK];
 
 static const char *const N_DRUM_KIT[] = {"ANLG", "FM", "808", "909", "606", "505", "707"};
@@ -175,10 +174,8 @@ static void step_to_grid(step_t *s)
 
 static drum_lane_t *drum_kit_of(const track_t *t)
 {
-    if (t >= &trk[0] && t < &trk[NPART])
-        return (drum_lane_t *)ENG_MEM(t - trk);
     if (t >= &trk[0] && t < &trk[NTRK])
-        return drum_track_lanes;
+        return (drum_lane_t *)ENG_MEM(t - trk);
     return 0;
 }
 
@@ -345,8 +342,8 @@ static void drum_render(track_t *t, voice_t *v, int32_t *out, uint32_t n, const 
 /* the GM drum map, the first C (key 7) is the kick (C2, 36) */
 static int32_t drum_keys(const track_t *t, uint32_t k)
 {
-    /* On the dedicated drum track, the 8 keyboard pads map directly to drum sounds */
-    if ((uint32_t)(t - trk) >= NPART && k < 8u) {
+    /* On any track playing DRUM, the 8 lowest keys map directly to the 8 drum lanes */
+    if ((uint32_t)t->eng_req == ENGI_DRUM && k < 8u) {
         static const uint8_t DRUM_PAD_NOTES[8] = {36, 38, 39, 42, 46, 49, 45, 37};
         return DRUM_PAD_NOTES[k];
     }

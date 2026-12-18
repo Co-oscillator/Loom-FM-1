@@ -47,6 +47,7 @@
  * PF_M1), then the mutes of the black keys */
 enum { PF_R8, PF_R16, PF_R32, PF_REV, PF_LPF, PF_HPF, PF_TAPE, PF_FRZ, PF_OUP, PF_ODN, PF_FLG, PF_PHS,
        PF_RTHR, PF_ETHR,                      /* 1.5.1: REV THROW, ECHO THROW */
+       PF_GRN,                                /* 1.6: GRAIN CLOUD */
        PF_M1, PF_N = PF_M1 + NTRK };
 #define PF_NFX PF_M1                          /* the effects a white key can hold */
 #define PF_KEYS 16u                           /* the white keys F3 .. G5 */
@@ -80,9 +81,9 @@ enum { BM_NONE, BM_LOOP, BM_TAPE, BM_FRZ, BM_HARM };
 /* the white keys' effects by default (1.1.5's ten, then FLANGER and PHASER, 1.5.1's REV THROW and ECHO THROW on D5
  * and E5; PF_N: none) */
 static const uint8_t PF_DEF[PF_KEYS] = {PF_R8, PF_R16, PF_R32, PF_REV, PF_LPF, PF_HPF, PF_TAPE, PF_FRZ, PF_OUP, PF_ODN,
-                                        PF_FLG, PF_PHS, PF_RTHR, PF_ETHR, PF_N, PF_N};
+                                        PF_FLG, PF_PHS, PF_RTHR, PF_ETHR, PF_GRN, PF_N};
 static volatile uint8_t perf_map[PF_KEYS] = {PF_R8, PF_R16, PF_R32, PF_REV, PF_LPF, PF_HPF, PF_TAPE, PF_FRZ, PF_OUP,
-                                             PF_ODN, PF_FLG, PF_PHS, PF_RTHR, PF_ETHR, PF_N, PF_N};
+                                             PF_ODN, PF_FLG, PF_PHS, PF_RTHR, PF_ETHR, PF_GRN, PF_N};
                                       /* main: white key p's effect (PF_N none), from the settings (ui_layer.c) */
 static volatile uint8_t perf_remap;   /* main: perf_map changed (seq.c: a key held takes its new effect) */
 
@@ -100,6 +101,9 @@ static volatile uint8_t perf_latch_on;   /* main: MENU > FX LATCH ON (#40): a ke
 static volatile uint32_t perf_latched;   /* ISR: the effects latched (FX LATCH; main clears it: OCT-, the menu) */
 static volatile uint32_t perf_act;    /* ISR: .. running (a 1/16 one from its start on) */
 static uint32_t perf_ord[PF_N], perf_seq;   /* press order: the last pressed buffer effect plays */
+/* 1.6: velocity / MIDI aftertouch modulation for the performance FX (64 = neutral, 0..127) */
+static volatile int32_t perf_mod_in = 64;
+static void perf_mod_set(int v) { perf_mod_in = clamp(v, 0, 127); }
 
 /* the ZDF state-variable filter at cutoff index i (30 Hz * 2^(i / 7), 0..63: up to 15.4 kHz), k = 1:
  * a1 a2 a3 in Q14 (tools: g = tan(pi fc / fs), a1 = 1 / (1 + g (g + k)), a2 = g a1, a3 = g a2) */
@@ -147,6 +151,8 @@ static struct {
     int32_t fw, pw;                    /* their shares, Q15 */
     uint32_t fwp, fn;                  /* FLANGER: the frame written next; frames written since it started */
     int32_t px[2][PH_ST], py[2][PH_ST], pfb[2];   /* PHASER: each stage's last input and output, L and R; the fed back */
+    uint32_t mph;                      /* slow motion LFO phase (performance FX modulation) */
+    int32_t pmod;                      /* smoothed velocity / MIDI aftertouch modulation, -64..63 */
 } pf = {.src = PF_N, .next = PF_N, .lc = PF_TOP, .mg = {32768, 32768, 32768, 32768, 32768, 32768, 32768, 32768}};
 
 static int16_t fl_buf[FL_LEN][2];      /* FLANGER's line: L R, at half the level (headroom) */
@@ -302,12 +308,14 @@ static __attribute__((noinline)) int perf_begin(uint32_t n)
     uint32_t held = perf_kill ? 0u : (perf_held | perf_latched | (perf_solo ? (~(uint32_t)perf_solo & ((1u << NTRK) - 1u)) << PF_M1 : 0u)) & perf_avail();
     uint32_t q, k, ph0, bnd;
     int32_t m;
+    pf.mph += n * 20000u;                           /* free-running slow modulation LFO (~0.2 Hz) */
     if (!held && !pf.busy && !(perf_k[0] | perf_k[1] | perf_k[2])) {   /* idle: the clock only */
         pf.ph += n;
         pf.sync = 0;
         perf_act = 0;
         return 0;
     }
+    pf.pmod += clamp((perf_mod_in - 64) - pf.pmod, -8, 8);   /* velocity / aftertouch modulation smoothing */
     pf.P = beat_samples() >> 2;
     if (pf.sync) {
         pf.ph = 0;
@@ -345,6 +353,11 @@ static __attribute__((noinline)) int perf_begin(uint32_t n)
         }
         if (m > 0 && m * (PF_TOP - PF_LOW) / 100 > ht)
             ht = m * (PF_TOP - PF_LOW) / 100;
+        {   /* 1.6: LFO + velocity/aftertouch modulate the filter cutoff */
+            int32_t fmod = ((osc_sine(pf.mph) * 5) >> 15) + (pf.pmod * 14 / 64);
+            if (pf.lt || m < 0) lt = clamp(lt + fmod, 0, PF_TOP);
+            if (pf.ht || m > 0) ht = clamp(ht + fmod, 0, PF_TOP);
+        }
         pf.lc += clamp(lt - pf.lc, -192, 192);      /* ~45 ms over the range */
         pf.hc += clamp(ht - pf.hc, -192, 192);
         for (k = 0; k < 3u; k++) {                  /* the coefficients, between two table rows */
@@ -647,7 +660,16 @@ static uint32_t perf_lfo(uint32_t s, uint32_t n, uint32_t *inc)
 {
     uint32_t per = s * pf.P;
     *inc = 0xFFFFFFFFu / per;
-    return ((pf.ph - n) % per) * *inc;
+    uint32_t base = (pf.ph - n) % per;
+    /* 1.6: modulation LFO + velocity/aftertouch warp the sweep time -> flanger/phaser rate modulation */
+    int32_t mod = (int32_t)((osc_sine(pf.mph) * 24576) >> 15) + (pf.pmod * 24576 / 64);
+    if (mod > 32767) mod = 32767;
+    if (mod < -32768) mod = -32768;
+    int32_t warp = (int32_t)(((int64_t)(int32_t)(per >> 2) * mod) >> 15);
+    int32_t t = (int32_t)base + warp;
+    while (t < 0) t += (int32_t)per;
+    while (t >= (int32_t)per) t -= (int32_t)per;
+    return (uint32_t)t * *inc;
 }
 /* a triangle of the sweep's place q, 0 .. 65534 (Q16) */
 static inline uint32_t pf_tri(uint32_t q)
@@ -739,6 +761,120 @@ static __attribute__((noinline)) void perf_phaser(int32_t *bl, int32_t *br, uint
     }
 }
 
+/* 1.6 GRAIN CLOUD: a pool of short windowed grains reads scattered positions of the recent master signal
+ * (circular PCM history), pitched and panned at random; the LFO + velocity/aftertouch modulate grain number
+ * (spawn rate) and scatter (history range). KNOB 4 DEPTH is the wet share and base density. */
+#define GC_FRAMES 4096u
+#define GC_MASK (GC_FRAMES - 1u)
+#define GC_NG 24u
+typedef struct {
+    uint32_t pos, inc;             /* Q16 ring frame position, Q16 step per sample */
+    uint32_t phase, phinc;         /* triangle window phase */
+    uint32_t age, len;
+    int32_t gl, gr;                /* pan gains Q15 */
+    uint8_t active;
+} gc_grain_t;
+static int16_t gc_buf[GC_FRAMES][2];
+static struct {
+    gc_grain_t g[GC_NG];
+    uint32_t w, n, acc, rng;
+    int32_t wmix, running;
+} gc;
+static uint32_t gc_rand(void)
+{
+    gc.rng = gc.rng * 1664525u + 1013904223u;
+    return gc.rng;
+}
+static void gc_reset(void)
+{
+    memset(gc.g, 0, sizeof gc.g);
+    gc.w = gc.n = gc.acc = 0;
+    gc.wmix = 0;
+    gc.running = 0;
+    if (!gc.rng) gc.rng = 0x9E3779B9u;
+}
+static int gc_any(void)
+{
+    for (uint32_t i = 0; i < GC_NG; i++)
+        if (gc.g[i].active) return 1;
+    return 0;
+}
+static void gc_spawn(int32_t scatter)
+{
+    uint32_t av = gc.n > GC_FRAMES ? GC_FRAMES - 64u : gc.n;
+    if (av < 128u) return;
+    uint32_t idx = 0, oldest = 0;
+    for (uint32_t i = 0; i < GC_NG; i++) {
+        if (!gc.g[i].active) { idx = i; goto found; }
+        if (gc.g[i].age > oldest) { oldest = gc.g[i].age; idx = i; }
+    }
+found:
+    {
+        gc_grain_t *gr = &gc.g[idx];
+        uint32_t r = gc_rand();
+        uint32_t sc = (uint32_t)clamp(scatter, 20, 100);
+        uint32_t max_delay = 96u + (av - 96u) * sc / 100u;
+        if (max_delay > av) max_delay = av;
+        uint32_t delay = 96u + (r % (max_delay - 96u + 1u));
+        gr->pos = ((gc.w + GC_FRAMES - delay) & GC_MASK) << 16;
+        r = gc_rand();
+        static const uint32_t INC[7] = {32768u, 49152u, 65536u, 65536u, 81920u, 98304u, 131072u};
+        gr->inc = INC[(r >> 3) % 7u];
+        uint32_t len = 900u + (r % 1500u);
+        gr->len = len;
+        gr->phinc = 0xFFFFFFFFu / len;
+        gr->phase = 0; gr->age = 0;
+        int32_t pan = (int32_t)(gc_rand() & 32767u);
+        gr->gl = 32768 - (pan >> 1);
+        gr->gr = 16384 + (pan >> 1);
+        gr->active = 1;
+    }
+}
+static void perf_grain_cloud(int32_t *bl, int32_t *br, uint32_t n)
+{
+    int on = (pf.act & PF_BIT(PF_GRN)) != 0;
+    if (on && !gc.running) { gc_reset(); gc.running = 1; }
+    if (!on) gc.running = 0;
+    int depth = 100 - clamp((int32_t)perf_k[3], 0, 100);
+    int32_t motion = osc_sine(pf.mph);
+    int32_t density = clamp(depth + ((motion * 12) >> 15) + (pf.pmod * 25 / 64), 0, 100);
+    int32_t scatter = clamp(depth + ((osc_sine(pf.mph + 0x40000000u) * 10) >> 15) + (pf.pmod * 20 / 64), 20, 100);
+    uint32_t rate_q16 = on ? ((uint32_t)(35 + density * 5) << 16) / 44100u : 0u;
+    int32_t wet_target = on ? 32768 - clamp((int32_t)perf_k[3], 0, 100) * 327 : 0;
+    for (uint32_t i = 0; i < n; i++) {
+        gc.wmix += clamp(wet_target - gc.wmix, -SL_SLOPE, SL_SLOPE);
+        int32_t inl = bl[i], inr = br[i];
+        if (on) {
+            gc_buf[gc.w][0] = (int16_t)clamp(inl, -32768, 32767);
+            gc_buf[gc.w][1] = (int16_t)clamp(inr, -32768, 32767);
+            gc.w = (gc.w + 1u) & GC_MASK;
+            if (gc.n < GC_FRAMES) gc.n++;
+            gc.acc += rate_q16;
+            while (gc.acc >= 65536u) { gc.acc -= 65536u; gc_spawn(scatter); }
+        }
+        int32_t wl = 0, wr = 0;
+        for (uint32_t j = 0; j < GC_NG; j++) {
+            gc_grain_t *g = &gc.g[j];
+            if (!g->active) continue;
+            uint32_t i0 = (g->pos >> 16) & GC_MASK, i1 = (i0 + 1u) & GC_MASK;
+            int32_t fr = (int32_t)((g->pos >> 1) & 0x7FFFu);
+            int32_t sl = gc_buf[i0][0] + (((gc_buf[i1][0] - gc_buf[i0][0]) * fr) >> 15);
+            int32_t sr = gc_buf[i0][1] + (((gc_buf[i1][1] - gc_buf[i0][1]) * fr) >> 15);
+            int32_t win = (g->phase & 0x80000000u) ? (int32_t)((0xFFFFFFFFu - g->phase) >> 16) : (int32_t)(g->phase >> 16);
+            wl += mulq15(mulq15(sl, win), g->gl);
+            wr += mulq15(mulq15(sr, win), g->gr);
+            g->pos += g->inc;
+            g->phase += g->phinc;
+            if (++g->age >= g->len) g->active = 0;
+        }
+        wl >>= 3; wr >>= 3;
+        if (gc.wmix) {
+            bl[i] = pf_mix(inl, wl, gc.wmix);
+            br[i] = pf_mix(inr, wr, gc.wmix);
+        }
+    }
+}
+
 /* after the master level: the buffer effect, LPF, HPF, CRUSH on l / r (stereo, Q15) */
 static __attribute__((noinline)) void perf_block(int32_t *bl, int32_t *br, uint32_t n)
 {
@@ -799,6 +935,8 @@ static __attribute__((noinline)) void perf_block(int32_t *bl, int32_t *br, uint3
         perf_flanger(bl, br, n);
     if ((pf.act & PF_BIT(PF_PHS)) || pf.pw)
         perf_phaser(bl, br, n);
+    if ((pf.act & PF_BIT(PF_GRN)) || gc.running || gc.wmix || gc_any())
+        perf_grain_cloud(bl, br, n);
     pf.busy = pf.act || pf.mode != BM_NONE || pf.w || pf.la || pf.ha || pf.cw || pf.td || pf.mute || pf.fw || pf.pw || pf.thr ||
-              pf.fn || perf_k[0] || perf_k[1] || perf_k[2];
+              pf.fn || (pf.act & PF_BIT(PF_GRN)) || gc.running || gc.wmix || gc_any() || perf_k[0] || perf_k[1] || perf_k[2];
 }

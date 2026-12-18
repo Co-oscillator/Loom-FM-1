@@ -63,7 +63,7 @@ void macro_sync_from_tracks(void)
 
 const char *macro_trk_name(uint8_t trk_idx)
 {
-    static const char *const TRK_NAMES[NTRK] = {"T1", "T2", "T3", "T4", "T5", "T6", "T7", "DRM"};
+    static const char *const TRK_NAMES[NTRK] = {"T1", "T2", "T3", "T4", "T5", "T6", "T7", "T8"};
     return TRK_NAMES[trk_idx < NTRK ? trk_idx : 0];
 }
 
@@ -76,11 +76,11 @@ const char *macro_dest_name(uint8_t trk_idx, uint8_t dest_id)
     if (dest_id <= 6) return COMMON[dest_id];
     if (dest_id >= 7 && dest_id <= 14) {
         uint8_t ep = dest_id - 7;
-        if (trk_idx == NPART) {
+        const track_t *t = &trk[trk_idx < NTRK ? trk_idx : 0];
+        if (ENGINES[eng_idx(t->eng_req)] == &ENG_DRUM) {
             const param_desc_t *pd = &TP[P_LN0 + ep];
             return pd->label ? pd->label : "OFF";
         }
-        const track_t *t = &trk[trk_idx < NTRK ? trk_idx : 0];
         const param_desc_t *pd = track_desc(t, P_E0 + ep);
         if (pd && pd->label && pd->label[0] && pd->label[0] != '-')
             return pd->label;
