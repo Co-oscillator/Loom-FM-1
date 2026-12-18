@@ -9,7 +9,7 @@
 enum {
     PM_TRACK = 1, PM_GLOBAL, PM_SC, PM_MASTER, PM_CLICK, PM_COUNTIN,
     PM_MIXLVL, PM_MIXPAN, PM_MIXMUTE, PM_MIXSOLO, PM_MIXARM, PM_MIXSEL,
-    PM_MACRO, PM_PFK, PM_MFILTER
+    PM_MACRO, PM_PFK, PM_MFILTER, PM_MRESO
 };
 typedef struct { uint8_t kind, trk, id; } lv_pmap_t;
 
@@ -24,7 +24,7 @@ static int lv_nparam;
 static const vibe_card lv_editor_cards[] = {
     { "SOUND", 12, "Loom engine, envelope, LFO, sends and mixer (T1-T8 freely assignable)" },
     { "TEMPO", 6, "Tempo, swing, master and tune" },
-    { "MASTER", 6, "Master output filter (lowpass/highpass sweep, 0 = bypass)" },
+    { "MASTER", 6, "Master output filter (LP/HP sweep + resonance)" },
     { "SYS", 6, "Click, count-in, routing, clock" },
     { "TAPE DELAY", 6, "Global tape echo (FX tab)" },
     { "REVERB", 6, "Global hall / room / spring / space reverb (FX tab)" },
@@ -129,7 +129,7 @@ static void lv_add_global_param(uint8_t g, const char *suffix, const char *tab, 
 /* the per-track list (suffix ids are stable: never rename an existing id).
  * 14 core track parameters per track; the full sound edit stays on the device UI and its eight E0..E7
  * engine params here cover the engine's own controls. 8 tracks x (5 mix + 14 core + 8 engine) + 25 global
- * + 8 patch macro values + 4 live FX macros + master filter = 254 parameters (the SDK's limit is 256). */
+ * + 8 patch macro values + 4 live FX macros + master filter + master resonance = 255 parameters (the SDK's limit is 256). */
 typedef struct { uint16_t id; const char *suffix; } lv_tparam_def;
 static const lv_tparam_def LV_TPARAMS[] = {
     { P_DIST, "duck" }, { P_CHOR, "chor" }, { P_DLY, "dly" }, { P_REV, "rev" },
@@ -179,6 +179,8 @@ static void lv_daw_init(void)
         lv_mk_group(group, "GLOBAL", "MASTER");
         lv_mk_id(pid, "g_", -1, "master_filter");
         lv_add_param(PM_MFILTER, 0, 0, pid, "MASTER FILTER", -100.0f, 100.0f, 0.0f, "", 0, 0, group);
+        lv_mk_id(pid, "g_", -1, "master_reso");
+        lv_add_param(PM_MRESO, 0, 0, pid, "MASTER RESO", 0.0f, 127.0f, 0.0f, "", 0, 0, group);
         /* Loom FM-1's FX family: the global send effects live on the FX key, not GLOBAL */
         lv_add_global_param(G_DTIME, "delay_time", "FX", "TAPE DELAY");
         lv_add_global_param(G_DFDBK, "delay_feedback", "FX", "TAPE DELAY");
@@ -274,6 +276,7 @@ static float lv_param_local(int i)
     case PM_MACRO: return (float)loom_macros[m->id % NMACROS].val;
     case PM_PFK: return (float)lv_perf_k_get((int)(m->id & 3u));
     case PM_MFILTER: return (float)lv_mfilter;
+    case PM_MRESO: return (float)lv_mres;
     default: return 0.0f;
     }
 }
@@ -339,6 +342,9 @@ static void lv_param_set_local(int i, float v)
         break;
     case PM_MFILTER:
         lv_mfilter = (int16_t)lv_clamp(lv_round(v), -100, 100);
+        break;
+    case PM_MRESO:
+        lv_mres = (int16_t)lv_clamp(lv_round(v), 0, 127);
         break;
     default: break;
     }

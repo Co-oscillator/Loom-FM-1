@@ -106,18 +106,18 @@ static const char *const LV_HELP[] = {
     "K1-K6", "SOUND ENV LFO ARP FX SEQ; again: next sub-page; HOLD: TRACK/ENV SYNC/LFO SYNC/CHORD/LIVE FX/PAT",
     "RAIL", "left border: 8 sections + 8 tracks; tap track number selects, tap arrow opens VOL/PAN/ENGINE/MUTE/SOLO",
     "PATCH", "PCH on the left rail: K1-K4 are macros 1-4; tap a destination to edit 2 dests from one track-coloured list",
-    "M.FILTER", "GLOBAL > MASTER K1: master lowpass/highpass sweep on the final output (left LP, right HP, 0 bypass); bind with X/Y LEARN or PATCH macro destination",
+    "M.FILTER", "GLOBAL > MASTER K1/K2: master lowpass/highpass sweep + resonance on the final output (left LP, right HP, 0 bypass); X/Y pad defaults to X=FILTER Y=RESO, RETURN restores those defaults",
     "BYPASS", "TRACK modal: completely turns the track off (greyed) and frees voices/FX CPU",
     "LIVE FX", "LIV or hold FX: pad modal mirrors the 16 pads; pads 1-15 = FX incl. GRAIN, pad 16 bank, OFF resets; mutes on bank 2",
     "FX MOD", "motion LFO + pad velocity / MIDI aftertouch modulate filter, grain number/scatter and flanger/phaser rate",
     "F1-F6", "MIX (again: FX-levels page) PAT PREV NEXT SAVE GLOB; hold F1/F3/F4/F5/F6 for MIX FX/engine/load/SYSTEM",
     "1-4", "the four values in the cards above the display (near the hardware knobs)",
     "A / B", "track / sound; ARP: STRUM / PROB; SEQ: step / note",
-    "DATA", "pattern; push: load (SEQ: toggle step)",
+    "DATA", "FOCUS cursor: turn to walk controls, push/ENTER to press or edit; use F2/PAT for patterns",
     "SHIFT", "fine; +F3/F4 engine; F5 loads state; +REC clears",
     "KEYS", "play the selected track (OCT -/+ moves them)",
     "PADS", "chords 1-8, 9-16 strummed; SEQ: steps; MIX: mute/solo; LIVE FX: 4x4 pad mirror; SAMPLER: slices",
-    "X/Y PAD", "top X/Y button: full-screen pad; LEARN X/Y then turn any knob to bind that knob's parameter",
+    "X/Y PAD", "top X/Y button: default X=master filter, Y=master resonance; LEARN X/Y then turn any knob to reassign; RETURN restores defaults",
     "SAMPLER REC", "SAMPLE track SOUND>SAMPLER: BANK A-H + SLOT 1-8, REC captures IN 1 mic up to 45s, STOP saves, green PLAY auditions",
     "SCOPE", "SOUND EDIT pages: live engine-coloured oscilloscope; older frames recede and fade upward",
     "REC STOP PLAY", "transport and live recording",
@@ -629,7 +629,7 @@ enum {
     KK_TRACK = 1, KK_GLOBAL, KK_SC, KK_MASTER, KK_CLICK, KK_COUNTIN,
     KK_STEP_NOTE, KK_STEP_VEL, KK_STEP_CHANCE, KK_STEP_RATCH, KK_STEP_NUDGE,
     KK_MACRO_VAL, KK_MACRO_DEST, KK_MACRO_AMT, KK_PERF_K,
-    KK_SMP_SLICES, KK_SMP_SCRUB, KK_MFILTER
+    KK_SMP_SLICES, KK_SMP_SCRUB, KK_MFILTER, KK_MRESO
 };
 static uint32_t lv_smp_part(void)
 {
@@ -767,6 +767,12 @@ static void lv_knob_custom(lv_knob_t *k, int kind, int arg)
         }
         k->min = -100; k->max = 100; k->val = v;
         k->norm = (v + 100) / 200.0f; k->bipolar = 1;
+    } else if (kind == KK_MRESO) {
+        k->label = "M.RESO";
+        int v = lv_clamp((int)lv_mres, 0, 127);
+        vg_itoa(v, k->value);
+        k->min = 0; k->max = 127; k->val = v;
+        k->norm = v / 127.0f;
     } else if (kind == KK_MACRO_VAL) {
         int m = lv_clamp(arg, 0, LV_PATCH_MACROS - 1);
         static const char *const ML[LV_PATCH_MACROS] = {"MACRO 1", "MACRO 2", "MACRO 3", "MACRO 4"};
@@ -983,9 +989,9 @@ static void lv_get_knobs(lv_knob_t k[4])
             lv_knob_param(&k[3], KK_GLOBAL, G_CLOCK);
         } else {
             lv_knob_custom(&k[0], KK_MFILTER, 0);
-            lv_knob_custom(&k[1], KK_MASTER, 0);
-            lv_knob_param(&k[2], KK_GLOBAL, G_TUNE);
-            lv_knob_param(&k[3], KK_GLOBAL, G_SWING);
+            lv_knob_custom(&k[1], KK_MRESO, 0);
+            lv_knob_custom(&k[2], KK_MASTER, 0);
+            lv_knob_param(&k[3], KK_GLOBAL, G_TUNE);
         }
         break;
     default: break;
@@ -1032,6 +1038,9 @@ static void lv_knob_set_value(int i, int v)
         break;
     case KK_MFILTER:
         lv_mfilter = (int16_t)lv_clamp(v, -100, 100);
+        break;
+    case KK_MRESO:
+        lv_mres = (int16_t)lv_clamp(v, 0, 127);
         break;
     case KK_CLICK: click_mode = (uint8_t)lv_clamp(v, 0, 2); break;
     case KK_COUNTIN: cin_bars = (uint8_t)lv_clamp(v, 0, 2); break;
@@ -1111,6 +1120,7 @@ static void lv_knob_turn(int i, int steps)
         break;
     case KK_MASTER: nv = q->val + steps * 2; break;
     case KK_MFILTER: nv = q->val + steps * (lv_shift ? 1 : 4); break;
+    case KK_MRESO: nv = q->val + steps * (lv_shift ? 1 : 4); break;
     case KK_CLICK: nv = (q->val + (steps > 0 ? 1 : -1) + 3) % 3; break;
     case KK_COUNTIN: nv = (q->val + (steps > 0 ? 1 : -1) + 3) % 3; break;
     case KK_STEP_NOTE: nv = q->val + steps; break;
@@ -1142,6 +1152,7 @@ static void lv_knob_reset(int i)
     if ((q->kind == KK_TRACK || q->kind == KK_GLOBAL || q->kind == KK_SC) && q->desc) lv_knob_set_value(i, q->desc->def);
     else if (q->kind == KK_MASTER) lv_knob_set_value(i, 100);
     else if (q->kind == KK_MFILTER) lv_knob_set_value(i, 0);
+    else if (q->kind == KK_MRESO) lv_knob_set_value(i, 0);
     else if (q->kind == KK_CLICK || q->kind == KK_COUNTIN) lv_knob_set_value(i, 0);
     else if (q->kind == KK_STEP_NOTE) lv_knob_set_value(i, 60);
     else if (q->kind == KK_STEP_VEL) lv_knob_set_value(i, 96);
@@ -1179,13 +1190,13 @@ static void lv_xy_learn_y_rect(int *x, int *y, int *w, int *h)
 }
 static int lv_xy_valid(const lv_xy_bind_t *b)
 {
-    if (!b || b->kind <= LVXY_NONE || b->kind > LVXY_MFILTER) return 0;
+    if (!b || b->kind <= LVXY_NONE || b->kind > LVXY_MRESO) return 0;
     switch (b->kind) {
     case LVXY_TRACK: return b->trk >= 0 && b->trk < NTRK && b->id >= 0 && b->id < P_COUNT &&
                              track_desc(&trk[b->trk], (uint32_t)b->id) != 0;
     case LVXY_GLOBAL: return b->id >= 0 && b->id < G_COUNT;
     case LVXY_SC: return b->id >= 0 && b->id < 4;
-    case LVXY_MASTER: case LVXY_CLICK: case LVXY_COUNTIN: case LVXY_MFILTER: return 1;
+    case LVXY_MASTER: case LVXY_CLICK: case LVXY_COUNTIN: case LVXY_MFILTER: case LVXY_MRESO: return 1;
     case LVXY_MACRO_VAL: return b->id >= 0 && b->id < NMACROS;
     case LVXY_PERF_K: return b->id >= 0 && b->id < 4;
     case LVXY_SMP_SLICES: case LVXY_SMP_SCRUB: case LVXY_ARP_STRUM:
@@ -1212,6 +1223,7 @@ static int lv_xy_range(const lv_xy_bind_t *b, float *mn, float *mx)
     switch (b->kind) {
     case LVXY_MASTER: *mn = 0.0f; *mx = 100.0f; break;
     case LVXY_MFILTER: *mn = -100.0f; *mx = 100.0f; break;
+    case LVXY_MRESO: *mn = 0.0f; *mx = 127.0f; break;
     case LVXY_CLICK: case LVXY_COUNTIN: *mn = 0.0f; *mx = 2.0f; break;
     case LVXY_MACRO_VAL: *mn = 0.0f; *mx = 127.0f; break;
     case LVXY_PERF_K: *mn = b->id == 0 ? -100.0f : 0.0f; *mx = 100.0f; break;
@@ -1230,6 +1242,7 @@ static float lv_xy_get(const lv_xy_bind_t *b)
     case LVXY_SC: return (float)song.sc[b->id];
     case LVXY_MASTER: return (float)((song.master_q12 * 100u + 2048u) / 4096u);
     case LVXY_MFILTER: return (float)lv_mfilter;
+    case LVXY_MRESO: return (float)lv_mres;
     case LVXY_CLICK: return (float)click_mode;
     case LVXY_COUNTIN: return (float)cin_bars;
     case LVXY_MACRO_VAL: return (float)loom_macros[b->id % NMACROS].val;
@@ -1266,6 +1279,7 @@ static void lv_xy_set(const lv_xy_bind_t *b, float v)
         song.master_q12 = (uint32_t)((nv * 4096 + 50) / 100);
         break; }
     case LVXY_MFILTER: lv_mfilter = (int16_t)lv_clamp(lv_round(v), -100, 100); break;
+    case LVXY_MRESO: lv_mres = (int16_t)lv_clamp(lv_round(v), 0, 127); break;
     case LVXY_CLICK: click_mode = (uint8_t)lv_clamp(lv_round(v), 0, 2); break;
     case LVXY_COUNTIN: cin_bars = (uint8_t)lv_clamp(lv_round(v), 0, 2); break;
     case LVXY_MACRO_VAL:
@@ -1302,6 +1316,7 @@ static void lv_xy_bind_name(const lv_xy_bind_t *b, char *out, int max)
         break;
     case LVXY_MASTER: lv_str_cat(out, max, "MASTER"); break;
     case LVXY_MFILTER: lv_str_cat(out, max, "M.FILTER"); break;
+    case LVXY_MRESO: lv_str_cat(out, max, "M.RESO"); break;
     case LVXY_CLICK: lv_str_cat(out, max, "CLICK"); break;
     case LVXY_COUNTIN: lv_str_cat(out, max, "COUNT-IN"); break;
     case LVXY_MACRO_VAL:
@@ -1349,6 +1364,7 @@ static int lv_xy_bind_from_knob(const lv_knob_t *q, lv_xy_bind_t *b)
     case KK_SC: b->kind = LVXY_SC; b->id = (int16_t)(q->id & 3u); return 1;
     case KK_MASTER: b->kind = LVXY_MASTER; return 1;
     case KK_MFILTER: b->kind = LVXY_MFILTER; return 1;
+    case KK_MRESO: b->kind = LVXY_MRESO; return 1;
     case KK_CLICK: b->kind = LVXY_CLICK; return 1;
     case KK_COUNTIN: b->kind = LVXY_COUNTIN; return 1;
     case KK_MACRO_VAL: b->kind = LVXY_MACRO_VAL; b->id = (int16_t)(q->id % LV_PATCH_MACROS); return 1;
@@ -1362,7 +1378,10 @@ static void lv_xy_sync_axis(int axis);
 static void lv_xy_sanitize(void)
 {
     for (int a = 0; a < 2; a++) {
-        if (!lv_xy_valid(&lv_xy_bind[a])) { lv_xy_bind[a].kind = LVXY_NONE; lv_xy_bind[a].trk = lv_xy_bind[a].id = 0; }
+        if (!lv_xy_valid(&lv_xy_bind[a])) {
+            lv_xy_bind[a].kind = a ? LVXY_MRESO : LVXY_MFILTER;   /* default: X = master filter, Y = master resonance */
+            lv_xy_bind[a].trk = lv_xy_bind[a].id = 0;
+        }
     }
     lv_xy_x = 128; lv_xy_y = 128;
     lv_xy_modal = lv_xy_learn = lv_xy_drag = 0;
@@ -1430,6 +1449,17 @@ static void lv_xy_learn_capture(const lv_xy_bind_t *b)
     char nb[32]; lv_xy_bind_name(b, nb, sizeof nb);
     lv_toast2(axis ? "Y = " : "X = ", nb);
 }
+static void lv_xy_restore_defaults(void)
+{
+    lv_xy_bind[0] = (lv_xy_bind_t){LVXY_MFILTER, 0, 0};
+    lv_xy_bind[1] = (lv_xy_bind_t){LVXY_MRESO, 0, 0};
+    lv_xy_learn = 0;
+    lv_xy_modal = 1;
+    lv_xy_drag = 0;
+    lv_xy_sync_axis(0);
+    lv_xy_sync_axis(1);
+    lv_toast("X/Y DEFAULTS: FILTER + RESO");
+}
 static void lv_xy_target_text(int axis, char *b, int max)
 {
     if (!b || max <= 0) return;
@@ -1467,7 +1497,7 @@ static void lv_draw_xy_modal(void)
     vg_circle((float)hx, (float)hy, 8.0f, 0x05050A);
     vg_circle((float)hx, (float)hy, 3.2f, 0xFFFFFF);
     if (!lv_xy_valid(&lv_xy_bind[0]) || !lv_xy_valid(&lv_xy_bind[1])) {
-        vg_text("TAP LEARN X / Y, THEN TURN ANY KNOB", px + pw / 2, py + ph - 22, VG_SMALL, UDIM, VG_CENTER);
+        vg_text("LEARN X / Y REASSIGNS · RETURN RESTORES DEFAULTS", px + pw / 2, py + ph - 22, VG_SMALL, UDIM, VG_CENTER);
     }
     {
         char b[48];
@@ -1483,7 +1513,7 @@ static void lv_draw_xy_modal(void)
     lv_xy_learn_y_rect(&lx, &ly, &lw, &lh);
     vg_round(lx, ly, lw, lh, 6, 0xD946FF);
     vg_text("LEARN Y", lx + lw / 2, ly + 3, VG_MED, 0x05050A, VG_CENTER);
-    vg_text("BOTTOM SOFT KEYS PAUSED WHILE X/Y PAD IS OPEN", VCX, 293, VG_SMALL, UMUTED, VG_CENTER);
+    vg_text("RETURN: RESTORE DEFAULTS (FILTER + RESO) · SOFT KEYS PAUSED", VCX, 293, VG_SMALL, UMUTED, VG_CENTER);
 }
 static void lv_draw_xy_learn_overlay(void)
 {
@@ -1501,8 +1531,8 @@ static void lv_draw_xy_learn_overlay(void)
         vg_rect(0, y, th, 16, C[(k6 + t6 + 2) % 6]);
         vg_rect(480 - th, y, th, 16, C[(k6 - t6 + 9) % 6]);
     }
-    const char *msg = lv_xy_learn == 1 ? "LEARN X - TURN ANY PARAMETER KNOB (X/Y OR RETURN CANCELS)"
-                                       : "LEARN Y - TURN ANY PARAMETER KNOB (X/Y OR RETURN CANCELS)";
+    const char *msg = lv_xy_learn == 1 ? "LEARN X - TURN A KNOB · RETURN: RESTORE DEFAULTS"
+                                       : "LEARN Y - TURN A KNOB · RETURN: RESTORE DEFAULTS";
     int w = vg_text_width(msg, VG_SMALL) + 24;
     if (w > 464) w = 464;
     vg_round(240 - w / 2, 266, w, 22, 6, 0x0A0812);
@@ -2988,17 +3018,108 @@ static void lv_draw_scope(int x, int y, int w, int h, uint32_t ecol)
     vg_text("SCOPE", x + 7, y + 6, VG_SMALL, vg_mix(UTROUGH, ecol, 0.5f), VG_LEFT);
 }
 
+/* ARP > SCALE: piano-roll preview — 16 time steps across, pitch up/down, root/scale/voicing visible */
+static void lv_draw_arp_scale_page(void)
+{
+    const int16_t *p = TSEL->p;
+    uint32_t col = lv_page_col();
+    int root = lv_clamp(p[P_ROOT], 0, 11);
+    int sc = lv_clamp(p[P_SCALE], 0, (int)(sizeof N_SCALE / sizeof N_SCALE[0]) - 1);
+    int qn = lv_clamp(p[P_QUANT], 0, (int)(sizeof N_QUANT / sizeof N_QUANT[0]) - 1);
+    int tr = lv_clamp(p[P_TRANS], -24, 24);
+    int chrd = lv_clamp(p[P_CHRD], 0, (int)(sizeof N_CHRD / sizeof N_CHRD[0]) - 1);
+    int voic = lv_clamp(p[P_VOIC], 0, (int)(sizeof N_VOIC / sizeof N_VOIC[0]) - 1);
+    uint16_t mask = SCALE_MASK[sc];
+    vg_round(VX0, VY0, VW0, VH0, 8, UCELL);
+    vg_text("KEY / SCALE", VX0 + 10, VY0 + 6, VG_SMALL, UDIM, VG_LEFT);
+    char b[48]; b[0] = 0;
+    lv_str_cat(b, sizeof b, "QNT "); lv_str_cat(b, sizeof b, N_QUANT[qn]);
+    lv_str_cat(b, sizeof b, " · TRN ");
+    if (tr > 0) lv_str_cat(b, sizeof b, "+");
+    { char t[8]; vg_itoa(tr, t); lv_str_cat(b, sizeof b, t); }
+    vg_text(b, VX0 + VW0 - 10, VY0 + 7, VG_SMALL, UDIM, VG_RIGHT);
+    b[0] = 0; lv_str_cat(b, sizeof b, N_NOTE[root]); lv_str_cat(b, sizeof b, " "); lv_str_cat(b, sizeof b, N_SCALE[sc]);
+    vg_text(b, VX0 + 10, VY0 + 20, VG_BIG, col, VG_LEFT);
+    b[0] = 0;
+    lv_str_cat(b, sizeof b, "CHRD "); lv_str_cat(b, sizeof b, N_CHRD[chrd]);
+    lv_str_cat(b, sizeof b, " · VOIC "); lv_str_cat(b, sizeof b, N_VOIC[voic]);
+    vg_text(b, VX0 + VW0 - 10, VY0 + 27, VG_SMALL, UMUTED, VG_RIGHT);
+    int px = VX0 + 10, py = VY0 + 46, pw = VW0 - 20, ph = 132;
+    vg_round(px, py, pw, ph, 6, UTROUGH);
+    int kbw = 24;
+    int colw = (pw - kbw - 4) / 16;
+    if (colw < 8) colw = 8;
+    int gx = px + kbw + 3, gw = colw * 16;
+    int rows = 25;
+    for (int r = 0; r < rows; r++) {
+        int y1 = py + ph - ((r + 1) * ph) / rows;
+        int y2 = py + ph - (r * ph) / rows;
+        int rh = y2 - y1; if (rh < 1) rh = 1;
+        int sem = (48 + root + r) % 12;
+        int black = (sem == 1 || sem == 3 || sem == 6 || sem == 8 || sem == 10);
+        int in_scale = (mask >> (r % 12)) & 1;
+        int is_root = (r % 12) == 0;
+        uint32_t kc = black ? 0x08070F : 0x2A2838;
+        if (in_scale) kc = black ? 0x241D38 : 0x35304F;
+        if (is_root) kc = col;
+        vg_rect(px + 2, y1, kbw, rh, kc);
+        uint32_t bg = UCELL;
+        if (in_scale) bg = is_root ? vg_mix(UCELL, UYELLOW, 0.24f) : vg_mix(UCELL, col, 0.10f);
+        vg_rect(gx, y1, gw, rh, bg);
+    }
+    for (int c = 0; c <= 16; c++) {
+        int x = gx + c * colw;
+        vg_rect(x, py + 1, 1, ph - 2, (c % 4 == 0) ? vg_mix(UTROUGH, col, 0.34f) : USEP);
+    }
+    for (int r = 0; r <= rows; r += 12) {
+        int y = py + ph - (r * ph) / rows;
+        if (y >= py && y <= py + ph) vg_rect(px + 1, y, pw - 2, 1, vg_mix(UTROUGH, UYELLOW, 0.35f));
+    }
+    int notes[32], nn = 0;
+    for (int r = 0; r < rows && nn < 32; r++)
+        if ((mask >> (r % 12)) & 1) notes[nn++] = r;
+    if (!nn) notes[nn++] = 0;
+    int cur = (song.playing && TSEL->p[P_AMODE]) ? (int)(TSEL->arp_pstep & 15) : -1;
+    for (int c = 0; c < 16; c++) {
+        if (c == cur) {
+            int yc1 = py + 1, yc2 = py + ph - 1;
+            vg_rect(gx + c * colw + 1, yc1, colw - 1, yc2 - yc1, vg_mix(UTROUGH, UYELLOW, 0.18f));
+        }
+        int r = notes[c % nn];
+        int y1 = py + ph - ((r + 1) * ph) / rows;
+        int y2 = py + ph - (r * ph) / rows;
+        int bh = y2 - y1 - 1; if (bh < 2) bh = 2;
+        int x = gx + c * colw + 2;
+        int bw = colw - 3; if (bw < 4) bw = 4;
+        int is_root = (r % 12) == 0;
+        uint32_t nc = is_root ? UYELLOW : col;
+        if (c == cur) vg_round(x - 1, y1, bw + 2, bh + 1, 2, 0xFFFFFF);
+        vg_round(x, y1 + 1, bw, bh, 1, nc);
+    }
+    vg_frame(px, py, pw, ph, 1, USEP);
+    if (cur >= 0) {
+        int x = gx + cur * colw + colw / 2;
+        vg_rect(x, py + 2, 1, ph - 4, 0xFFFFFF);
+    }
+    b[0] = 0;
+    lv_str_cat(b, sizeof b, "ROOT "); lv_str_cat(b, sizeof b, N_NOTE[root]);
+    lv_str_cat(b, sizeof b, " · 2 OCT · 16 STEPS · UP PREVIEW");
+    vg_text(b, VX0 + 10, VY0 + 184, VG_SMALL, UDIM, VG_LEFT);
+    vg_text("K1 ROOT · K2 SCALE · K3 QUANT · K4 TRANS", VX0 + 10, VY0 + 198, VG_SMALL, UMUTED, VG_LEFT);
+}
+
 static void lv_draw_master_filter(void)
 {
     uint32_t col = UACC;
     int v = lv_clamp((int)lv_mfilter, -100, 100);
     int ev = (int)lv_mfilter_effective();
+    int res = lv_clamp((int)lv_mres, 0, 127);
     vg_round(VX0, VY0, VW0, VH0, 8, UCELL);
     vg_text("MASTER FILTER", VX0 + 14, VY0 + 10, VG_SMALL, UDIM, VG_LEFT);
     vg_text("FINAL OUTPUT", VX0 + VW0 - 14, VY0 + 11, VG_SMALL, UMUTED, VG_RIGHT);
     const char *mode = ev < 0 ? "LOWPASS" : (ev > 0 ? "HIGHPASS" : "BYPASS");
     uint32_t mcol = ev < 0 ? UACC : (ev > 0 ? UYELLOW : UMUTED);
-    vg_text(mode, VX0 + 14, VY0 + 32, VG_BIG, mcol, VG_LEFT);
+    vg_text(mode, VX0 + 14, VY0 + 30, VG_BIG, mcol, VG_LEFT);
     char b[32]; b[0] = 0;
     if (ev == 0) lv_str_cat(b, sizeof b, "0% · THRU");
     else {
@@ -3006,45 +3127,63 @@ static void lv_draw_master_filter(void)
         vg_itoa(ev < 0 ? -ev : ev, b + 1);
         lv_str_cat(b, sizeof b, "%");
     }
-    vg_text(b, VX0 + 14, VY0 + 62, VG_MED, UFG, VG_LEFT);
-    if (ev != v) vg_text("MACRO / X-Y OFFSET ACTIVE", VX0 + 14, VY0 + 84, VG_SMALL, UYELLOW, VG_LEFT);
-    vg_text("TURN K1 LEFT: LOWPASS", VX0 + 14, VY0 + 108, VG_SMALL, UMUTED, VG_LEFT);
-    vg_text("TURN K1 RIGHT: HIGHPASS", VX0 + 14, VY0 + 124, VG_SMALL, UMUTED, VG_LEFT);
-    vg_text("0 = BIPOLAR BYPASS", VX0 + 14, VY0 + 140, VG_SMALL, UMUTED, VG_LEFT);
+    vg_text(b, VX0 + 14, VY0 + 58, VG_MED, UFG, VG_LEFT);
+    {
+        char rb[24]; rb[0] = 0;
+        lv_str_cat(rb, sizeof rb, "RESONANCE "); char rt[4]; vg_itoa(res, rt); lv_str_cat(rb, sizeof rb, rt);
+        vg_text(rb, VX0 + 14, VY0 + 80, VG_MED, res ? UACC : UDIM, VG_LEFT);
+    }
+    if (ev != v) vg_text("MACRO / X-Y OFFSET ACTIVE", VX0 + 14, VY0 + 100, VG_SMALL, UYELLOW, VG_LEFT);
+    vg_text("K1 LEFT: LOWPASS", VX0 + 14, VY0 + 122, VG_SMALL, UMUTED, VG_LEFT);
+    vg_text("K1 RIGHT: HIGHPASS", VX0 + 14, VY0 + 138, VG_SMALL, UMUTED, VG_LEFT);
+    vg_text("K2: RESONANCE · 0 CLEAN", VX0 + 14, VY0 + 154, VG_SMALL, UMUTED, VG_LEFT);
     int gx = VX0 + 196, gy = VY0 + 30, gw = VW0 - 206, gh = 112;
     vg_round(gx, gy, gw, gh, 6, UTROUGH);
-    int x0 = gx + 10, x1 = gx + gw - 10, ytop = gy + 18, ybot = gy + gh - 28;
+    int x0 = gx + 10, x1 = gx + gw - 10, ytop = gy + 16, ybot = gy + gh - 28;
     uint32_t grid = vg_mix(UCELL, col, 0.28f);
     vg_line((float)x0, (float)ytop, (float)x1, (float)ytop, 1.0f, grid);
     vg_line((float)x0, (float)ybot, (float)x1, (float)ybot, 1.0f, grid);
-    int cy = (ytop + ybot) / 2;
-    vg_line((float)x0, (float)cy, (float)x1, (float)cy, 1.0f, USEP);
-    if (ev == 0) {
+    int ypass = ytop + (int)(((ybot - ytop) * 22 / 100) * (int64_t)res / 127);
+    int ypeak = res ? ytop : ypass;
+    if (ev == 0 && res == 0) {
         vg_line((float)x0, (float)ytop, (float)x1, (float)ytop, 2.5f, UMUTED);
-        vg_text("FLAT", gx + gw / 2, cy - 12, VG_SMALL, UMUTED, VG_CENTER);
+        vg_text("FLAT", gx + gw / 2, (ytop + ybot) / 2 - 6, VG_SMALL, UMUTED, VG_CENTER);
+    } else if (ev == 0) {
+        /* filter bypassed, but the resonance control is still set: show the filter slope greyed at open cutoff */
+        vg_line((float)x0, (float)ypass, (float)x1, (float)ypass, 2.0f, UMUTED);
+        int cx = x1 - 8, pk = 10 + res * 6 / 127;
+        vg_line((float)(cx - pk), (float)ypass, (float)cx, (float)ypeak, 2.0f, vg_mix(UTROUGH, UACC, 0.55f));
+        vg_line((float)cx, (float)ypeak, (float)(cx + pk), (float)ypass, 2.0f, vg_mix(UTROUGH, UACC, 0.55f));
     } else {
         int cf = ev < 0 ? 15 + ((ev + 100) * 70) / 100 : 15 + (ev * 70) / 100;
         int cx = x0 + ((x1 - x0) * cf) / 100;
         int slope = (x1 - x0) * 22 / 100;
         if (slope < 8) slope = 8;
+        int peak = res * 16 / 127;
         vg_line((float)cx, (float)(gy + 6), (float)cx, (float)(gy + gh - 8), 1.0f, vg_mix(UTROUGH, mcol, 0.55f));
         if (ev < 0) {
             int xe = cx + slope; if (xe > x1) xe = x1;
-            vg_line((float)x0, (float)ytop, (float)cx, (float)ytop, 2.5f, mcol);
-            vg_line((float)cx, (float)ytop, (float)xe, (float)ybot, 2.5f, mcol);
+            vg_line((float)x0, (float)ypass, (float)cx, (float)ypass, 2.5f, mcol);
+            if (peak) vg_line((float)(cx - peak), (float)ypass, (float)cx, (float)ypeak, 2.0f, mcol);
+            int xp = cx + peak; if (xp > x1) xp = x1;
+            vg_line((float)cx, (float)ypeak, (float)xp, (float)ypass, 2.5f, mcol);
+            vg_line((float)cx, (float)ypass, (float)xe, (float)ybot, 2.5f, mcol);
             if (xe < x1) vg_line((float)xe, (float)ybot, (float)x1, (float)ybot, 2.5f, mcol);
             vg_text("LPF", gx + 8, gy + 4, VG_SMALL, mcol, VG_LEFT);
         } else {
             int xs = cx - slope; if (xs < x0) xs = x0;
             if (xs > x0) vg_line((float)x0, (float)ybot, (float)xs, (float)ybot, 2.5f, mcol);
-            vg_line((float)xs, (float)ybot, (float)cx, (float)ytop, 2.5f, mcol);
-            vg_line((float)cx, (float)ytop, (float)x1, (float)ytop, 2.5f, mcol);
+            vg_line((float)xs, (float)ybot, (float)cx, (float)ypass, 2.5f, mcol);
+            if (peak) vg_line((float)(cx - peak), (float)ypass, (float)cx, (float)ypeak, 2.0f, mcol);
+            int xp = cx + peak; if (xp > x1) xp = x1;
+            vg_line((float)cx, (float)ypeak, (float)xp, (float)ypass, 2.5f, mcol);
+            vg_line((float)cx, (float)ypass, (float)x1, (float)ypass, 2.5f, mcol);
             vg_text("HPF", gx + 8, gy + 4, VG_SMALL, mcol, VG_LEFT);
         }
     }
     vg_text("30Hz", gx + 8, gy + gh - 14, VG_SMALL, UMUTED, VG_LEFT);
     vg_text("15k", gx + gw - 8, gy + gh - 14, VG_SMALL, UMUTED, VG_RIGHT);
-    vg_text("X/Y LEARN: BIND K1 · PATCH: ADD DEST M.FILTER", VCX, VY0 + 196, VG_SMALL, UMUTED, VG_CENTER);
+    vg_text("X/Y DEFAULT: X FILTER · Y RESO · PATCH DEST M.FILTER", VCX, VY0 + 196, VG_SMALL, UMUTED, VG_CENTER);
 }
 
 static void lv_draw_visual(void)
@@ -3149,16 +3288,7 @@ static void lv_draw_visual(void)
         if (lv_sub == 0) lv_draw_arp_lanes();
         else if (lv_sub == 1) lv_draw_meters(k, col);
         else if (lv_sub == 2) {
-            vg_round(VX0, VY0, VW0, VH0, 8, UCELL);
-            int root = lv_clamp(p[P_ROOT], 0, 11);
-            int sc = lv_clamp(p[P_SCALE], 0, (int)(sizeof N_SCALE / sizeof N_SCALE[0]) - 1);
-            int qn = lv_clamp(p[P_QUANT], 0, (int)(sizeof N_QUANT / sizeof N_QUANT[0]) - 1);
-            vg_text("KEY / SCALE", VX0 + 16, VY0 + 10, VG_SMALL, UDIM, VG_LEFT);
-            char b[32]; b[0] = 0;
-            lv_str_cat(b, sizeof b, N_NOTE[root % 12]); lv_str_cat(b, sizeof b, " "); lv_str_cat(b, sizeof b, N_SCALE[sc]);
-            vg_text(b, VX0 + 16, VY0 + 32, VG_BIG, col, VG_LEFT);
-            b[0] = 0; lv_str_cat(b, sizeof b, "QUANTIZE "); lv_str_cat(b, sizeof b, N_QUANT[qn]);
-            vg_text(b, VX0 + 16, VY0 + 84, VG_MED, UDIM, VG_LEFT);
+            lv_draw_arp_scale_page();
         } else {
             lv_draw_chord_page();
         }
@@ -3261,7 +3391,7 @@ static void lv_draw_cards(void)
         vibe_link_encoder(VE_A, lv_page == PG_SEQ ? "STEP" : "TRACK", "");
         vibe_link_encoder(VE_B, lv_page == PG_SEQ ? "NOTE" : "SOUND", "");
     }
-    vibe_link_encoder(VE_DATA, "PAT", "");
+    vibe_link_encoder(VE_DATA, "FOCUS", "");
 }
 
 static void lv_draw_softkeys(void)
@@ -3665,21 +3795,6 @@ void vibe_on_draw(uint16_t *fb)
 }
 
 /* ---- events ---- */
-static void lv_select_pat_candidate(int steps)
-{
-    int n = (int)NPATTERNS;
-    int v = (int)lv_pat_sel + (steps > 0 ? 1 : -1);
-    v = (v % n + n) % n;
-    lv_pat_sel = (uint8_t)v;
-    if (lv_page == PG_PAT) lv_pat_list_sel = (uint8_t)v;
-    char b[32]; b[0] = 0;
-    lv_str_cat(b, sizeof b, "PATTERN ");
-    vg_itoa(v + 1, b + lv_str_len(b));
-    lv_str_cat(b, sizeof b, " ");
-    lv_str_cat(b, sizeof b, PATTERNS[v].name);
-    lv_toast(b);
-}
-
 static uint8_t lv_pad_note(int pad)
 {
     if (drum_track(TSEL)) {
@@ -3728,11 +3843,14 @@ static void lv_pad_event(int pad, int down, float vel)
         if (pad < VIBE_PADS_MAX) lv_pad_kind[pad] = kind;
         if ((perf_latched | perf_held) != 0u)
             perf_mod_set(lv_clamp(lv_round((vel > 0.01f ? vel : 0.9f) * 127.0f), 0, 127));
+        /* release both possible pad-note kinds for this pad first, so a lost release can never leave it held */
+        lv_q_note(1u, (uint8_t)pad, 0, 0, 0, 0);
+        lv_q_note(3u, (uint8_t)pad, 0, 0, 0, 0);
         lv_q_note(kind, (uint8_t)pad, (uint8_t)track, note, 1, vel > 0.01f ? vel : 0.9f);
     } else {
-        uint8_t kind = 1;
-        if (pad < VIBE_PADS_MAX) { kind = lv_pad_kind[pad] ? lv_pad_kind[pad] : 1; lv_pad_kind[pad] = 0; }
-        lv_q_note(kind, (uint8_t)pad, 0, 0, 0, 0);
+        if (pad < VIBE_PADS_MAX) lv_pad_kind[pad] = 0;
+        lv_q_note(1u, (uint8_t)pad, 0, 0, 0, 0);
+        lv_q_note(3u, (uint8_t)pad, 0, 0, 0, 0);
     }
 }
 
@@ -3777,14 +3895,14 @@ static void lv_button_event(const vibe_event *e)
         return;
     }
     if (lv_xy_modal) {
-        if (id == VB_RETURN || id == VB_HOME || id == VB_MENU) { lv_xy_modal = 0; lv_xy_drag = 0; return; }
+        if (id == VB_RETURN) { lv_xy_restore_defaults(); return; }
+        if (id == VB_HOME || id == VB_MENU) { lv_xy_modal = 0; lv_xy_drag = 0; return; }
         if (id >= VB_F1 && id <= VB_F6) return;   /* bottom strip is covered by the modal: ignore hidden soft keys */
         if (id != VB_PLAY && id != VB_STOP && id != VB_REC && id != VB_OCT_DOWN && id != VB_OCT_UP) {
             lv_xy_modal = 0; lv_xy_drag = 0;
         }
     } else if (lv_xy_learn && id == VB_RETURN) {
-        lv_xy_learn = 0;
-        lv_toast("LEARN CANCELLED");
+        lv_xy_restore_defaults();
         return;
     }
     if (lv_track_modal) {
@@ -3846,9 +3964,6 @@ static void lv_button_event(const vibe_event *e)
             lv_pat_load_row((int)(lv_pat_list_sel % NPATTERNS), 1);
         } else if (lv_page == PG_SEQ) {
             lv_step_toggle_cursor(song.sel, lv_drum_lane);
-        } else {
-            int i = lv_pat_sel % NPATTERNS;
-            if (lv_pattern_load(TSEL, (uint32_t)i)) lv_toast2("LOADED ", PATTERNS[i].name);
         }
         break;
     case VB_PLAY:
@@ -3974,12 +4089,8 @@ static void lv_encoder_event(int id, float val)
         } else if (lv_page == PG_SEQ) lv_step_note_edit(s);
         else lv_cycle_preset(TSEL, s);
     } else if (id == VE_DATA) {
-        if (lv_page == PG_PAT) {
-            lv_pat_list_sel = (uint8_t)(((int)lv_pat_list_sel + (s > 0 ? 1 : -1) + (int)NPATTERNS) % (int)NPATTERNS);
-            lv_pat_sel = lv_pat_list_sel;
-        } else {
-            lv_select_pat_candidate(s > 0 ? 1 : -1);
-        }
+        /* FOCUS (VF_ALWAYS) handles the DATA encoder before it reaches here; if nothing is registered
+           (help/empty page), keep DATA as a harmless no-op rather than cycling patterns. */
     }
 }
 

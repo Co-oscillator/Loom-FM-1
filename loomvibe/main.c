@@ -76,7 +76,7 @@ void vibe_on_init(float sample_rate)
     vibe_device(&lv_dev);
     vibe_notes(VIBE_NOTES);
     vibe_extras_own(1);
-    vf_mode(VF_ON_HOLD);
+    vf_mode(VF_ALWAYS);   /* DATA always walks/edits FOCUS controls; no pattern-picker mode */
     vf_clicks(1);
     lv_engine_boot();
     lv_daw_init();

@@ -28,6 +28,7 @@ static void lv_str_cpy(char *d, int max, const char *s)
 }
 static const char *lv_itoa_s(int v, char *b) { return vg_itoa(v, b); }
 static int16_t lv_mfilter;   /* v1.10: master output filter base -100..+100 (0 bypass, <0 LPF, >0 HPF) */
+static int16_t lv_mres;      /* v1.10: master filter resonance 0..127 (0 = clean, 127 = resonant) */
 
 /* ---- engine setup (mirrors felucca_init without the FM-1 UI/HAL) ---- */
 static int lv_param_kept(uint32_t i)
@@ -128,14 +129,13 @@ static void lv_q_transport(uint8_t what) { lv_q_push(LVQ_TRANSPORT, what, 0, 0, 
 /* ---- direct note ownership (keys, pads, DAW/host notes) ---- */
 #define LV_HOLDS 48
 #define LV_HOLD_NOTES 6
-#define LV_STRUM_IV 794u   /* ~18 ms between chord-pad strum notes at 44.1 kHz */
 typedef struct {
-    uint8_t active, kind, src, track, n, vel;
+    uint8_t active, kind, src, track, n, vel, raw;
     uint8_t notes[LV_HOLD_NOTES];
-    uint8_t played;        /* bit k: note k has been sent to Loom's input_on */
+    uint8_t played;        /* bit k: note k has been sent to the engine */
     uint8_t strum;         /* 1 = chord-pad strum still releasing notes across blocks */
     uint8_t strum_next;
-    uint32_t strum_t;
+    uint32_t strum_t, strum_iv;
 } lv_hold_t;
 static lv_hold_t lv_holds[LV_HOLDS];
 
@@ -152,8 +152,10 @@ static void lv_hold_send(lv_hold_t *h, uint32_t idx)
 {
     if (idx >= h->n) return;
     uint8_t note = h->notes[idx];
-    if (!lv_hold_other(h->track, note, h) && !midi_local_held(&trk[h->track], note))
-        input_on(&trk[h->track], note, h->vel);
+    if (!lv_hold_other(h->track, note, h) && !midi_local_held(&trk[h->track], note)) {
+        if (h->raw) seq_note_on(&trk[h->track], note, h->vel);
+        else input_on(&trk[h->track], note, h->vel);
+    }
     h->played |= (uint8_t)(1u << idx);
     h->strum_next = (uint8_t)(idx + 1u);
 }
@@ -161,8 +163,10 @@ static void lv_hold_release(lv_hold_t *h)
 {
     for (uint32_t k = 0; k < h->n; k++)
         if ((h->played & (uint8_t)(1u << k)) &&
-            !lv_hold_other(h->track, h->notes[k], h) && !midi_local_held(&trk[h->track], h->notes[k]))
-            input_off(&trk[h->track], h->notes[k]);
+            !lv_hold_other(h->track, h->notes[k], h) && !midi_local_held(&trk[h->track], h->notes[k])) {
+            if (h->raw) seq_note_off(&trk[h->track], h->notes[k]);
+            else input_off(&trk[h->track], h->notes[k]);
+        }
     h->active = 0;
 }
 static void lv_strum_tick(uint32_t frames)
@@ -171,7 +175,7 @@ static void lv_strum_tick(uint32_t frames)
         lv_hold_t *h = &lv_holds[i];
         if (!h->active || !h->strum || h->strum_next >= h->n) continue;
         if (h->strum_t > frames) { h->strum_t -= frames; continue; }
-        h->strum_t = LV_STRUM_IV;
+        h->strum_t = h->strum_iv ? h->strum_iv : frames;
         lv_hold_send(h, h->strum_next);
     }
 }
@@ -203,7 +207,7 @@ static void lv_direct_note_on(uint32_t kind, uint32_t src, uint32_t track, uint3
         n = ch->count;
         if (n > 4u) n = 4u;
         for (uint32_t i = 0; i < n; i++) nn[i] = (uint8_t)lv_clamp((int)ch->notes[i], 0, 127);
-        if (n) {
+        if (n > 0) {
             trk_prog[track].active_step = (uint8_t)step;
             chord_last[track].step = (uint8_t)step;
             chord_last[track].root = ch->root_note;
@@ -228,7 +232,21 @@ static void lv_direct_note_on(uint32_t kind, uint32_t src, uint32_t track, uint3
     if (!n) return;
     slot->kind = (uint8_t)kind; slot->src = (uint8_t)src; slot->track = (uint8_t)track;
     slot->n = (uint8_t)n; slot->vel = (uint8_t)vel;
-    slot->played = 0; slot->strum = (uint8_t)do_strum; slot->strum_next = 0; slot->strum_t = LV_STRUM_IV;
+    /* Pads (kind 1 chord pads, kind 3 single-pad/sampler/audition) play the engine directly instead of
+       feeding the ARP/keyboard path, so chord pads always sound a chord (1-8 unison, 9-16 strummed). */
+    slot->raw = (kind == 1u || kind == 3u) ? 1u : 0u;
+    slot->played = 0; slot->strum = (uint8_t)do_strum; slot->strum_next = 0;
+    slot->strum_iv = 0; slot->strum_t = 0;
+    if (do_strum && n > 1u) {
+        uint32_t sixteenth = div_samples(2u);   /* one 1/16 note in samples at the current tempo */
+        if (sixteenth < 64u) sixteenth = 64u;
+        uint32_t iv = sixteenth / (n - 1u);
+        if (iv < 16u) iv = 16u;
+        slot->strum_iv = iv;
+        slot->strum_t = iv;
+    } else {
+        do_strum = 0; slot->strum = 0;
+    }
     for (uint32_t i = 0; i < n; i++) slot->notes[i] = nn[i];
     slot->active = 1;
     if (do_strum) lv_hold_send(slot, 0);
@@ -340,6 +358,7 @@ static void lv_engine_boot(void)
     song.sc[0] = 48; song.sc[1] = 1; song.sc[2] = 64; song.sc[3] = 0;
     click_mode = 0; click_lvl = 1; cin_bars = 0;
     lv_mfilter = 0;
+    lv_mres = 0;
     fm1_in.notes = 0; fm1_in.buttons = 0;
     ctl_surface = 0;
     panic_req = 0; transport_req = 0;
@@ -666,7 +685,7 @@ static int lv_rec_poll(void)
 /* X/Y pad learned parameter binding (any knob parameter, not only DAW params) */
 enum {
     LVXY_NONE = 0, LVXY_TRACK, LVXY_GLOBAL, LVXY_SC, LVXY_MASTER, LVXY_CLICK, LVXY_COUNTIN,
-    LVXY_MACRO_VAL, LVXY_PERF_K, LVXY_SMP_SLICES, LVXY_SMP_SCRUB, LVXY_ARP_STRUM, LVXY_MFILTER
+    LVXY_MACRO_VAL, LVXY_PERF_K, LVXY_SMP_SLICES, LVXY_SMP_SCRUB, LVXY_ARP_STRUM, LVXY_MFILTER, LVXY_MRESO
 };
 typedef struct { int16_t kind, trk, id; } lv_xy_bind_t;
 static lv_xy_bind_t lv_xy_bind[2];
@@ -712,6 +731,7 @@ static void lv_store_save(void)
     lv_save.click_mode_v = click_mode; lv_save.click_lvl_v = click_lvl; lv_save.cin_bars_v = cin_bars;
     lv_save.rsv[2] = lv_smp_bank;
     lv_save.rsv[3] = (uint8_t)(int8_t)lv_clamp((int)lv_mfilter, -100, 100);
+    lv_save.rsv[4] = (uint8_t)lv_clamp((int)lv_mres, 0, 127);
     for (uint32_t k = 0; k < NTRK; k++) {
         lv_save_trk_t *st = &lv_save.t[k];
         track_t *t = &trk[k];
@@ -849,12 +869,13 @@ static int lv_store_load(int boot)
     } else {
         smp_ui_init_all();
     }
-    lv_mfilter = 0;
+    lv_mfilter = 0; lv_mres = 0;
     if (is_v7) {
         lv_xy_bind[0] = lv_save.xy[0];
         lv_xy_bind[1] = lv_save.xy[1];
         lv_smp_bank = lv_save.rsv[2] < LV_USR_BANKS ? lv_save.rsv[2] : 0u;   /* v1.8: bank in reserved byte (0 = bank A for v1.7 saves) */
         lv_mfilter = (int16_t)lv_clamp((int)(int8_t)lv_save.rsv[3], -100, 100);   /* v1.10: master filter */
+        lv_mres = (int16_t)lv_clamp((int)lv_save.rsv[4], 0, 127);                 /* v1.10: master resonance */
     } else {
         lv_xy_bind[0] = lv_xy_bind[1] = (lv_xy_bind_t){0, 0, 0};
         lv_smp_bank = 0;
@@ -972,23 +993,37 @@ static void lv_scope_update(void)
     }
 }
 
-/* v1.10 master output lowpass/highpass sweep: processed after the master chain and click, before the scope/output.
- * Uses the engine's ZDF SVF table (perform.c); 0 = bypass and bit-identical. */
+/* v1.10 master output lowpass/highpass sweep + resonance: processed after the master chain and click,
+ * before the scope/output. Uses the engine's trapezoidal SVF (dsp.c, 0..127<<8 cutoff, damping Q12);
+ * 0 cutoff + 0 resonance = bypass and bit-identical. */
+#define LV_MF_LOW (28 << 8)    /* ~114 Hz at the low end of the sweep */
+#define LV_MF_TOP (126 << 8)   /* ~15 kHz when open */
 static struct {
-    int32_t lc, hc, la, ha;
+    int32_t lc, hc, la, ha, reso;
+    tsvf_t lp, hp;
     int32_t lz[4], hz[4];
-    int16_t lk[3], hk[3];
-} lv_mf = { .lc = (63 << 8) };
+} lv_mf = { .lc = LV_MF_TOP, .hc = LV_MF_LOW };
+static inline int32_t lv_tsvf(int32_t x, int32_t *ic1, int32_t *ic2, const tsvf_t *c, int32_t kd, int hp)
+{
+    int32_t v3 = x - *ic2;
+    int32_t v1 = (c->a1 * *ic1 + c->a2 * v3) >> 13;
+    int32_t v2 = *ic2 + ((c->a2 * *ic1 + c->a3 * v3) >> 13);
+    *ic1 = lv_clamp(2 * v1 - *ic1, -150000, 150000);
+    *ic2 = lv_clamp(2 * v2 - *ic2, -150000, 150000);
+    return hp ? x - ((kd * v1) >> 12) - v2 : v2;
+}
 static void lv_master_filter_block(int32_t *buf, uint32_t n)
 {
     int32_t v = lv_mfilter_effective();
-    int32_t lt = PF_TOP, ht = 0;
-    if (v < 0) lt = PF_TOP + (v * (PF_TOP - PF_LOW)) / 100;
-    else if (v > 0) ht = (v * (PF_TOP - PF_LOW)) / 100;
-    lv_mf.lc += lv_clamp(lt - lv_mf.lc, -192, 192);
-    lv_mf.hc += lv_clamp(ht - lv_mf.hc, -192, 192);
-    int32_t lon = (v < 0 || lv_mf.lc < PF_TOP) ? 32768 : 0;
-    int32_t hon = (v > 0 || lv_mf.hc > 0) ? 32768 : 0;
+    int32_t res = lv_clamp((int)lv_mres, 0, 127);
+    lv_mf.reso += lv_clamp(res - lv_mf.reso, -4, 4);
+    int32_t lt = LV_MF_TOP, ht = LV_MF_LOW;
+    if (v < 0) lt = LV_MF_TOP + (v * (LV_MF_TOP - LV_MF_LOW)) / 100;
+    else if (v > 0) ht = LV_MF_LOW + (v * (LV_MF_TOP - LV_MF_LOW)) / 100;
+    lv_mf.lc += lv_clamp(lt - lv_mf.lc, -384, 384);
+    lv_mf.hc += lv_clamp(ht - lv_mf.hc, -384, 384);
+    int32_t lon = (v < 0 || lv_mf.lc < LV_MF_TOP) ? 32768 : 0;
+    int32_t hon = (v > 0 || lv_mf.hc > LV_MF_LOW) ? 32768 : 0;
     lv_mf.la += lv_clamp(lon - lv_mf.la, -SL_SLOPE, SL_SLOPE);
     lv_mf.ha += lv_clamp(hon - lv_mf.ha, -SL_SLOPE, SL_SLOPE);
     if (!lv_mf.la && !lv_mf.ha) {
@@ -996,29 +1031,25 @@ static void lv_master_filter_block(int32_t *buf, uint32_t n)
         lv_mf.hz[0] = lv_mf.hz[1] = lv_mf.hz[2] = lv_mf.hz[3] = 0;
         return;
     }
-    int32_t li = lv_mf.lc >> 8, lf = lv_mf.lc & 255, hi = lv_mf.hc >> 8, hf = lv_mf.hc & 255;
-    if (li > 63) li = 63;
-    if (hi > 63) hi = 63;
-    for (int k = 0; k < 3; k++) {
-        lv_mf.lk[k] = (int16_t)(PF_SVF[li][k] + (((PF_SVF[li < 63 ? li + 1 : 63][k] - PF_SVF[li][k]) * lf) >> 8));
-        lv_mf.hk[k] = (int16_t)(PF_SVF[hi][k] + (((PF_SVF[hi < 63 ? hi + 1 : 63][k] - PF_SVF[hi][k]) * hf) >> 8));
-    }
+    int32_t kd = 4096 - lv_mf.reso * 3504 / 127;   /* damping Q12: 1.0 (clean) .. 0.145 (resonant) */
+    tsvf_coef_k(&lv_mf.lp, lv_mf.lc, kd);
+    tsvf_coef_k(&lv_mf.hp, lv_mf.hc, kd);
     for (uint32_t i = 0; i < n; i++) {
         int32_t l = buf[2u * i], r = buf[2u * i + 1u];
         if (lv_mf.la) {
-            int32_t fl = pf_svf(lv_clamp(l >> 2, -32767, 32767), &lv_mf.lz[0], lv_mf.lk, 0) << 2;
-            int32_t fr = pf_svf(lv_clamp(r >> 2, -32767, 32767), &lv_mf.lz[2], lv_mf.lk, 0) << 2;
+            int32_t fl = lv_tsvf(l, &lv_mf.lz[0], &lv_mf.lz[1], &lv_mf.lp, kd, 0);
+            int32_t fr = lv_tsvf(r, &lv_mf.lz[2], &lv_mf.lz[3], &lv_mf.lp, kd, 0);
             l = pf_mix(l, fl, lv_mf.la);
             r = pf_mix(r, fr, lv_mf.la);
         }
         if (lv_mf.ha) {
-            int32_t fl = pf_svf(lv_clamp(l >> 2, -32767, 32767), &lv_mf.hz[0], lv_mf.hk, 1) << 2;
-            int32_t fr = pf_svf(lv_clamp(r >> 2, -32767, 32767), &lv_mf.hz[2], lv_mf.hk, 1) << 2;
+            int32_t fl = lv_tsvf(l, &lv_mf.hz[0], &lv_mf.hz[1], &lv_mf.hp, kd, 1);
+            int32_t fr = lv_tsvf(r, &lv_mf.hz[2], &lv_mf.hz[3], &lv_mf.hp, kd, 1);
             l = pf_mix(l, fl, lv_mf.ha);
             r = pf_mix(r, fr, lv_mf.ha);
         }
-        buf[2u * i] = l;
-        buf[2u * i + 1u] = r;
+        buf[2u * i] = softclip(l);
+        buf[2u * i + 1u] = softclip(r);
     }
 }
 
