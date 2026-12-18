@@ -425,6 +425,7 @@ static volatile uint32_t lv_rec_stop_req; /* control: session id asked to stop *
 static volatile uint32_t lv_rec_done;     /* audio: session id finished */
 static volatile uint32_t lv_rec_n;        /* audio: samples encoded this session */
 static volatile uint32_t lv_rec_input_ok; /* audio: input pointer was non-NULL */
+static volatile uint32_t lv_rec_level;    /* audio: smoothed input peak 0..32767 (UI meter) */
 static uint32_t lv_rec_seq;
 static uint8_t lv_rec_target, lv_rec_target_bank, lv_rec_last_bank_v;
 static uint8_t lv_rec_ui_state;           /* 0 idle, 1 recording, 2 stopping */
@@ -537,6 +538,7 @@ static int lv_rec_saw_input(void) { return lv_rec_input_ok != 0; }
 static uint32_t lv_rec_count(void) { return lv_rec_n; }
 static uint32_t lv_rec_last_samples(void) { return lv_rec_last_n; }
 static uint8_t lv_rec_last_bank(void) { return lv_rec_last_bank_v; }
+static uint32_t lv_rec_level_get(void) { return lv_rec_level; }
 
 /* control flow: returns 0 nothing, slot+1 saved, -1 too short, -2 no input */
 static int lv_rec_poll(void)
@@ -751,6 +753,21 @@ static int lv_store_load(int boot)
             }
         }
     }
+    /* v1.9 PATCH: 4 knob-driven macros (1-4) with two destinations each; macros 5-8 are
+     * kept in the struct/state for DAW/parameter compatibility but no longer route. */
+    for (uint32_t m = 0; m < NMACROS; m++) {
+        if (m < 4u) {
+            loom_macros[m].src = MS_KNOB;
+            loom_macros[m].dest[2].dest = 0;
+            loom_macros[m].dest[2].amt = 0;
+        } else {
+            loom_macros[m].src = MS_OFF;
+            for (uint32_t d = 0; d < NMACRO_DESTS; d++) {
+                loom_macros[m].dest[d].dest = 0;
+                loom_macros[m].dest[d].amt = 0;
+            }
+        }
+    }
     if (is_v7 || is_v6) {
         memcpy(smp_ui, lv_save.smpui, sizeof smp_ui);
     } else if (is_v5) {
@@ -784,7 +801,7 @@ static float lv_prev_l, lv_prev_r, lv_next_l, lv_next_r;
 static int lv_rs_init;
 static uint32_t lv_mo_frame;
 
-static void lv_rec_audio_block(const float *in, int frames)
+static void lv_rec_audio_block(const float *in1, const float *in2, int frames)
 {
     uint32_t go = lv_rec_go;
     if (go && go != lv_rec_seen) {
@@ -798,26 +815,33 @@ static void lv_rec_audio_block(const float *in, int frames)
         lv_rec_cnt = 0;
         lv_rec_phase = 0.0f;
         lv_rec_input_ok = 0;
+        lv_rec_level = 0;
         lv_rec_n = 0;
     }
     if (!lv_rec_running) return;
-    if (in) {
+    if (in1 || in2) {
         lv_rec_input_ok = 1;
         float step = (float)LV_REC_RATE / (lv_sr > 1000.0f ? lv_sr : 48000.0f);
+        int32_t pk = 0;
         for (int i = 0; i < frames && lv_rec_n_local < LV_REC_MAX_SAMPLES; i++) {
-            float x = in[i];
+            float x;
+            if (in1 && in2) x = (in1[i] + in2[i]) * 0.5f;
+            else x = in1 ? in1[i] : in2[i];
             if (!(x == x)) x = 0.0f;
             if (x > 1.0f) x = 1.0f; else if (x < -1.0f) x = -1.0f;
-            lv_rec_sum += (int32_t)(x * 32767.0f);
+            int32_t s = (int32_t)(x * 32767.0f);
+            int32_t a = s < 0 ? -s : s;
+            if (a > pk) pk = a;
+            lv_rec_sum += s;
             lv_rec_cnt++;
             lv_rec_phase += step;
             while (lv_rec_phase >= 1.0f && lv_rec_n_local < LV_REC_MAX_SAMPLES) {
                 lv_rec_phase -= 1.0f;
-                int32_t s = lv_rec_cnt ? lv_rec_sum / lv_rec_cnt : 0;
+                int32_t smp = lv_rec_cnt ? lv_rec_sum / lv_rec_cnt : 0;
                 lv_rec_sum = 0;
                 lv_rec_cnt = 0;
-                if (s < -32768) s = -32768; else if (s > 32767) s = 32767;
-                int code = lv_rec_ima_encode(s, &lv_rec_pred, &lv_rec_idx);
+                if (smp < -32768) smp = -32768; else if (smp > 32767) smp = 32767;
+                int code = lv_rec_ima_encode(smp, &lv_rec_pred, &lv_rec_idx);
                 uint32_t n = lv_rec_n_local;
                 if ((n & 1u) == 0u) lv_rec_adpcm[n >> 1] = (uint8_t)code;
                 else lv_rec_adpcm[n >> 1] |= (uint8_t)(code << 4);
@@ -825,6 +849,12 @@ static void lv_rec_audio_block(const float *in, int frames)
             }
         }
         lv_rec_n = lv_rec_n_local;
+        int32_t old = (int32_t)lv_rec_level;
+        int32_t lvl = pk > old ? pk : old - old / 4;
+        lv_rec_level = (uint32_t)(lvl > 0 ? lvl : 0);
+    } else {
+        int32_t old = (int32_t)lv_rec_level;
+        lv_rec_level = (uint32_t)(old - old / 4);
     }
     if (lv_rec_n_local >= LV_REC_MAX_SAMPLES || lv_rec_stop_req == lv_rec_seen) {
         lv_rec_n = lv_rec_n_local;

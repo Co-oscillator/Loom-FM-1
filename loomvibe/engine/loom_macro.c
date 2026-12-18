@@ -10,7 +10,7 @@ void macro_init(void)
 {
     macro_ui_line = 0;
     for (uint32_t m = 0; m < NMACROS; m++) {
-        loom_macros[m].src = MS_KNOB;
+        loom_macros[m].src = m < 4u ? MS_KNOB : MS_OFF;   /* v1.9: 4 active knob macros; 5-8 legacy */
         loom_macros[m].val = 64;
         for (uint32_t d = 0; d < NMACRO_DESTS; d++) {
             loom_macros[m].dest[d].trk = (uint8_t)(m < NTRK ? m : 0);

@@ -85,12 +85,16 @@ void vibe_on_init(float sample_rate)
     lv_xy_sanitize();
     lv_daw_boot_sync();
     vibe_tempo_set((float)song.g[G_BPM]);
-    vibe_log("LoomVibe 1.8 (VIBE FM)");
+    vibe_log("LoomVibe 1.9 (VIBE FM)");
+    /* ask the host for IN 1/IN 2 up front so the Chrome Playground offers its Audio input button
+     * before the first recording; REC asks again in case the user switches the input off */
+    vibe_input_mode(0, VIBE_IN_MIC);
+    vibe_request(VIBE_REQ_AUDIO_INPUT);
 }
 
 void vibe_on_audio(const float *in, float *out_l, float *out_r, int frames)
 {
-    lv_rec_audio_block(in, frames);
+    lv_rec_audio_block(in, vibe_input(1), frames);
     if (!lv_rs_init) {
         lv_internal_frame(&lv_prev_l, &lv_prev_r);
         lv_internal_frame(&lv_next_l, &lv_next_r);

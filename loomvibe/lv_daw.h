@@ -29,7 +29,7 @@ static const vibe_card lv_editor_cards[] = {
     { "REVERB", 6, "Global hall / room / spring / space reverb (FX tab)" },
     { "CHORUS", 6, "Global chorus (FX tab)" },
     { "SIDECHAIN", 6, "Global ducking envelope and trigger (FX tab)" },
-    { "MACROS", 6, "Patch performance macros 1-8 (values)" },
+    { "MACROS", 6, "Patch performance macros 1-8 (1-4 active; 5-8 legacy)" },
     { "LIVE FX", 6, "Live performance FX macros: filter, crush, throw, depth" },
 };
 
@@ -210,7 +210,7 @@ static void lv_daw_init(void)
                              d->unit ? d->unit : "", steps, d->names, group);
             }
         }
-        /* Patch macros 1..8 and live FX performance macros (values only; assignments edit on the PATCH/PERF pages) */
+        /* Patch macros 1..8 (1-4 active on the PATCH page, 5-8 kept for legacy projects) and live FX macros */
         lv_mk_group(group, "GLOBAL", "MACROS");
         for (uint32_t m = 0; m < NMACROS; m++) {
             lv_mk_id(pid, "macro_", (int)m + 1, "");

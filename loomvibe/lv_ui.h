@@ -51,7 +51,13 @@ static uint8_t lv_page = PG_START, lv_sub, lv_prev_page = PG_START, lv_prev_sub;
 static uint8_t lv_help, lv_shift;
 static uint8_t lv_cursor, lv_drum_lane = 0;
 static uint8_t lv_pat_sel, lv_pat_list_sel;
-static uint8_t lv_macro_line = 0;   /* selected destination row 0..2 on the PATCH page */
+#define LV_PATCH_MACROS 4
+#define LV_PATCH_DESTS 2
+#define LV_MACRO_CAT_PER_TRK 14u
+#define LV_MACRO_CAT_N (1u + (uint32_t)NTRK * LV_MACRO_CAT_PER_TRK)
+static uint8_t lv_patch_edit = 0;   /* PATCH overview (K1-K4 = macro 1-4 values) or edit view */
+static uint8_t lv_macro_edit = 0;   /* macro 0..3 open in the PATCH edit view */
+static uint8_t lv_macro_line = 0;   /* focused destination slot 0..1 in the edit view */
 static char lv_toast_buf[48];
 static uint32_t lv_toast_ms;
 static float lv_enc_acc[24];
@@ -99,7 +105,7 @@ static const char *const LV_HELP[] = {
     "TITLE", "tap header title for sections/sub-pages (or K1-K6)",
     "K1-K6", "SOUND ENV LFO ARP FX SEQ; again: next sub-page; HOLD: TRACK/ENV SYNC/LFO SYNC/CHORD/LIVE FX/PAT",
     "RAIL", "left border: 8 sections + 8 tracks; tap track number selects, tap arrow opens VOL/PAN/ENGINE/MUTE/SOLO",
-    "PATCH", "direct PCH button on the left rail; 8 macros x 3 dests",
+    "PATCH", "PCH on the left rail: K1-K4 are macros 1-4; tap a destination to edit 2 dests from one track-coloured list",
     "BYPASS", "TRACK modal: completely turns the track off (greyed) and frees voices/FX CPU",
     "LIVE FX", "LIV or hold FX: pad modal mirrors the 16 pads; pads 1-15 = FX incl. GRAIN, pad 16 bank, OFF resets; mutes on bank 2",
     "FX MOD", "motion LFO + pad velocity / MIDI aftertouch modulate filter, grain number/scatter and flanger/phaser rate",
@@ -111,7 +117,7 @@ static const char *const LV_HELP[] = {
     "KEYS", "play the selected track (OCT -/+ moves them)",
     "PADS", "chords 1-8, 9-16 strummed; SEQ: steps; MIX: mute/solo; LIVE FX: 4x4 pad mirror; SAMPLER: slices",
     "X/Y PAD", "top X/Y button: full-screen pad; LEARN X/Y then turn any knob to bind that knob's parameter",
-    "SAMPLER REC", "SAMPLE track SOUND>SAMPLER: BANK A-H + SLOT 1-8, REC captures IN 1 mic up to 45s, STOP saves",
+    "SAMPLER REC", "SAMPLE track SOUND>SAMPLER: BANK A-H + SLOT 1-8, REC captures IN 1 mic up to 45s, STOP saves, green PLAY auditions",
     "SCOPE", "SOUND EDIT pages: live engine-coloured oscilloscope; older frames recede and fade upward",
     "REC STOP PLAY", "transport and live recording",
     "HOME", "this overview (hold 1 s: firmware library)",
@@ -204,7 +210,7 @@ static int lv_sub_count(void)
     case PG_ARP: return 4;
     case PG_FX: return 8;
     case PG_SEQ: return 2;
-    case PG_PATCH: return (int)NMACROS;
+    case PG_PATCH: return 1;
     case PG_PERF: return 1;
     case PG_MIX: return 2;
     case PG_GLOBAL: return 2;
@@ -220,8 +226,6 @@ static const char *lv_sub_title(int i)
     static const char *const SEQ_T[2] = {"GRID", "TRACK"};
     static const char *const MIX_T[2] = {"LEVELS", "FX LEVELS"};
     static const char *const GLO_T[2] = {"TEMPO", "SYS"};
-    static const char *const MACRO_T[8] = {"MACRO 1", "MACRO 2", "MACRO 3", "MACRO 4",
-                                           "MACRO 5", "MACRO 6", "MACRO 7", "MACRO 8"};
     if (lv_page == PG_SOUND) {
         if (i == 2) return "VOICE";
         if (i == 3) return "OUTPUT";
@@ -237,7 +241,7 @@ static const char *lv_sub_title(int i)
     case PG_FX: return FX_T[i % 8];
     case PG_SEQ: return SEQ_T[i % 2];
     case PG_MIX: return MIX_T[i & 1];
-    case PG_PATCH: return MACRO_T[i % (int)NMACROS];
+    case PG_PATCH: return "MACROS";
     case PG_GLOBAL: return GLO_T[i & 1];
     default: return "";
     }
@@ -290,26 +294,79 @@ static int lv_rail_track_at(int x, int y, int *arrow)
     return -1;
 }
 
-/* PATCH (macro) page geometry */
-static int lv_cur_macro(void) { return (int)(lv_sub % NMACROS); }
-static macro_t *lv_macro_cur(void) { return &loom_macros[lv_cur_macro()]; }
-static void lv_macro_row_rect(int i, int *x, int *y, int *w, int *h)
+/* PATCH (macro) page geometry: 4 macros on K1-K4, 2 destinations each */
+static macro_t *lv_patch_macro(int m) { return &loom_macros[(uint32_t)(m % LV_PATCH_MACROS)]; }
+static uint32_t lv_macro_cat_index(uint8_t trk, uint8_t dest)
 {
-    *x = VX0 + 6; *y = VY0 + 56 + i * 46; *w = VW0 - 12; *h = 42;
+    if (!dest) return 0u;
+    if (dest > LV_MACRO_CAT_PER_TRK) dest = (uint8_t)LV_MACRO_CAT_PER_TRK;
+    return 1u + (uint32_t)(trk % NTRK) * LV_MACRO_CAT_PER_TRK + (uint32_t)(dest - 1u);
 }
-static void lv_macro_src_rect(int *x, int *y, int *w, int *h)
+static void lv_macro_cat_unpack(uint32_t idx, uint8_t *trk, uint8_t *dest)
 {
-    *x = VX0 + 134; *y = VY0 + 22; *w = 86; *h = 24;
+    if (!idx) { *trk = 0; *dest = 0; return; }
+    idx--;
+    *trk = (uint8_t)((idx / LV_MACRO_CAT_PER_TRK) % (uint32_t)NTRK);
+    *dest = (uint8_t)((idx % LV_MACRO_CAT_PER_TRK) + 1u);
 }
-static void lv_macro_trk_rect(int i, int *x, int *y, int *w, int *h)
+static uint32_t lv_macro_dest_sel(const macro_dest_t *dst)
 {
-    int rx, ry, rw, rh; lv_macro_row_rect(i, &rx, &ry, &rw, &rh);
-    *x = rx + 36; *y = ry + 7; *w = 50; *h = 27;
+    return (dst && dst->dest) ? lv_macro_cat_index(dst->trk, dst->dest) : 0u;
 }
-static void lv_macro_dest_rect(int i, int *x, int *y, int *w, int *h)
+static uint32_t lv_macro_list_first(uint32_t sel)
 {
-    int rx, ry, rw, rh; lv_macro_row_rect(i, &rx, &ry, &rw, &rh);
-    *x = rx + 100; *y = ry + 5; *w = 174; *h = 31;
+    const uint32_t vis = 8u;
+    if (sel <= 3u) return 0u;
+    uint32_t first = sel - 3u;
+    if (first + vis > LV_MACRO_CAT_N) first = LV_MACRO_CAT_N - vis;
+    return first;
+}
+static void lv_macro_card_rect(int m, int *x, int *y, int *w, int *h)
+{
+    int col = m & 1, row = (m >> 1) & 1;
+    *x = VX0 + 10 + col * 198; *y = VY0 + 24 + row * 80; *w = 192; *h = 74;
+}
+static void lv_macro_row_rect(int m, int slot, int *x, int *y, int *w, int *h)
+{
+    int cx, cy, cw, ch; lv_macro_card_rect(m, &cx, &cy, &cw, &ch);
+    *x = cx + 4; *y = cy + 24 + (slot & 1) * 25; *w = cw - 8; *h = 22;
+}
+static void lv_macro_back_rect(int *x, int *y, int *w, int *h)
+{
+    *x = VX0 + VW0 - 58; *y = VY0 + 3; *w = 48; *h = 18;
+}
+static void lv_macro_slot_rect(int slot, int *x, int *y, int *w, int *h)
+{
+    *x = VX0 + 10; *y = VY0 + 26 + (slot & 1) * 24; *w = VW0 - 20; *h = 21;
+}
+static void lv_macro_list_rect(int *x, int *y, int *w, int *h)
+{
+    *x = VX0 + 10; *y = VY0 + 86; *w = VW0 - 20; *h = 104;
+}
+static void lv_macro_list_row_rect(int vis, int *x, int *y, int *w, int *h)
+{
+    int lx, ly, lw, lh; lv_macro_list_rect(&lx, &ly, &lw, &lh);
+    *x = lx; *y = ly + (vis & 7) * 13; *w = lw; *h = 13;
+}
+static void lv_patch_enter_edit(int m, int slot)
+{
+    lv_macro_edit = (uint8_t)(((m % LV_PATCH_MACROS) + LV_PATCH_MACROS) % LV_PATCH_MACROS);
+    lv_macro_line = (uint8_t)(slot & 1);
+    lv_patch_edit = 1;
+    lv_patch_macro(lv_macro_edit)->src = MS_KNOB;
+    lv_nav_open = 0; lv_nav_auto = 0;
+}
+static void lv_patch_back(void) { lv_patch_edit = 0; }
+static void lv_macro_set_catalog(uint32_t idx)
+{
+    if (idx >= LV_MACRO_CAT_N) idx = LV_MACRO_CAT_N - 1u;
+    macro_t *mc = lv_patch_macro(lv_macro_edit);
+    macro_dest_t *dst = &mc->dest[lv_macro_line & 1];
+    uint8_t trk = 0, dest = 0;
+    lv_macro_cat_unpack(idx, &trk, &dest);
+    if (dest) { dst->trk = trk; dst->dest = dest; }
+    else dst->dest = 0;
+    mc->src = MS_KNOB;
 }
 
 /* track dropdown modal geometry */
@@ -374,10 +431,6 @@ static void lv_nav_sub_rect(int i, int *x, int *y, int *w, int *h)
 }
 static const char *lv_sub_label(int i)
 {
-    if (lv_page == PG_PATCH) {
-        static const char *const M[8] = {"M1", "M2", "M3", "M4", "M5", "M6", "M7", "M8"};
-        return M[i % 8];
-    }
     const char *t = lv_sub_title(i);
     if (t && t[0]) return t;
     return i == 0 ? lv_page_title() : "";
@@ -434,6 +487,7 @@ static void lv_track_modal_close(void) { lv_track_modal = 0; }
 static void lv_set_page(uint8_t p, uint8_t sub)
 {
     if (p == PG_PERF) { lv_open_perf_modal(); return; }
+    if (p == PG_PATCH) lv_patch_edit = 0;
     lv_page = p; lv_sub = sub;
     lv_nav_open = 0; lv_nav_auto = 0;
     lv_track_modal = 0;
@@ -464,6 +518,7 @@ static void lv_nav_choose_sub(int i)
     if (i < 0) i = 0;
     if (i >= n) i = n - 1;
     lv_sub = (uint8_t)i;
+    if (lv_page == PG_PATCH) lv_patch_edit = 0;
     lv_nav_manual(0);
 }
 static void lv_open_pat(void)
@@ -506,24 +561,7 @@ static void lv_track_bypass_toggle(int t)
     if (trk[t].bypass) lv_q_panic(1u << (uint32_t)t);
     lv_toast(trk[t].bypass ? "TRACK BYPASSED" : "TRACK ACTIVE");
 }
-static void lv_macro_select_row(int i) { lv_macro_line = (uint8_t)(((i % 3) + 3) % 3); }
-static void lv_macro_cycle_src(void)
-{
-    macro_t *mc = lv_macro_cur();
-    mc->src = (uint8_t)((mc->src + 1u) % MS_N);
-}
-static void lv_macro_cycle_trk(int row)
-{
-    lv_macro_select_row(row);
-    macro_dest_t *dst = &lv_macro_cur()->dest[lv_macro_line];
-    dst->trk = (uint8_t)((dst->trk + 1u) % NTRK);
-}
-static void lv_macro_cycle_dest(int row)
-{
-    lv_macro_select_row(row);
-    macro_dest_t *dst = &lv_macro_cur()->dest[lv_macro_line];
-    dst->dest = (uint8_t)((dst->dest + 1u) % 15u);
-}
+static void lv_macro_select_row(int i) { lv_macro_line = (uint8_t)(i & 1); }
 static void lv_cycle_track_engine(int t, int dir)
 {
     lv_select_track(t);
@@ -562,7 +600,7 @@ static void lv_long_action(int id)
     if (id >= 100 && id < 100 + LV_NSEC) {
         int sec = id - 100;
         if (sec < 6) { lv_long_action(VB_K1 + sec); return; }
-        if (sec == 6) { lv_set_page(PG_PATCH, (uint8_t)((lv_sub + 1u) % NMACROS)); lv_toast("PATCH MACROS"); }
+        if (sec == 6) { lv_set_page(PG_PATCH, 0); lv_toast("PATCH MACROS"); }
         if (sec == 7) lv_open_perf_modal();
     }
 }
@@ -587,7 +625,7 @@ static void lv_lp_poll(void)
 enum {
     KK_TRACK = 1, KK_GLOBAL, KK_SC, KK_MASTER, KK_CLICK, KK_COUNTIN,
     KK_STEP_NOTE, KK_STEP_VEL, KK_STEP_CHANCE, KK_STEP_RATCH, KK_STEP_NUDGE,
-    KK_MACRO_VAL, KK_MACRO_TRK, KK_MACRO_DEST, KK_MACRO_AMT, KK_PERF_K,
+    KK_MACRO_VAL, KK_MACRO_DEST, KK_MACRO_AMT, KK_PERF_K,
     KK_SMP_SLICES, KK_SMP_SCRUB
 };
 static uint32_t lv_smp_part(void)
@@ -716,28 +754,36 @@ static void lv_knob_custom(lv_knob_t *k, int kind, int arg)
         lv_str_cpy(k->value, sizeof k->value, NM[v]);
         k->min = 0; k->max = 2; k->val = v; k->norm = v / 2.0f;
     } else if (kind == KK_MACRO_VAL) {
-        macro_t *mc = lv_macro_cur();
-        k->label = "VAL";
+        int m = lv_clamp(arg, 0, LV_PATCH_MACROS - 1);
+        static const char *const ML[LV_PATCH_MACROS] = {"MACRO 1", "MACRO 2", "MACRO 3", "MACRO 4"};
+        macro_t *mc = &loom_macros[m];
+        k->label = ML[m];
         int v = lv_clamp(mc->val, 0, 127);
         vg_itoa(v, k->value);
         k->min = 0; k->max = 127; k->val = v; k->norm = v / 127.0f;
-    } else if (kind == KK_MACRO_TRK) {
-        macro_t *mc = lv_macro_cur();
-        macro_dest_t *dst = &mc->dest[lv_macro_line % NMACRO_DESTS];
-        k->label = "TRACK";
-        lv_str_cpy(k->value, sizeof k->value, macro_trk_name(dst->trk));
-        k->min = 0; k->max = (int)NTRK - 1; k->val = dst->trk;
-        k->norm = k->max ? (float)k->val / (float)k->max : 0.0f;
     } else if (kind == KK_MACRO_DEST) {
-        macro_t *mc = lv_macro_cur();
-        macro_dest_t *dst = &mc->dest[lv_macro_line % NMACRO_DESTS];
-        k->label = "DEST";
-        lv_str_cpy(k->value, sizeof k->value, macro_dest_name(dst->trk, dst->dest));
-        k->min = 0; k->max = 14; k->val = dst->dest; k->norm = dst->dest / 14.0f;
+        int slot = arg & 1;
+        macro_t *mc = lv_patch_macro(lv_macro_edit);
+        macro_dest_t *dst = &mc->dest[slot];
+        static char dl[2][24];
+        dl[slot][0] = 0;
+        lv_str_cat(dl[slot], sizeof dl[slot], slot ? "D2 " : "D1 ");
+        if (dst->dest) {
+            lv_str_cat(dl[slot], sizeof dl[slot], macro_trk_name(dst->trk));
+            lv_str_cat(dl[slot], sizeof dl[slot], " ");
+            lv_str_cat(dl[slot], sizeof dl[slot], lv_eng_short(lv_eng_of(dst->trk)));
+        } else lv_str_cat(dl[slot], sizeof dl[slot], "OFF");
+        k->label = dl[slot];
+        if (dst->dest) lv_str_cpy(k->value, sizeof k->value, macro_dest_name(dst->trk, dst->dest));
+        else lv_str_cpy(k->value, sizeof k->value, "OFF");
+        uint32_t sel = lv_macro_dest_sel(dst);
+        k->min = 0; k->max = (int)LV_MACRO_CAT_N - 1; k->val = (int)sel;
+        k->norm = (float)sel / (float)(LV_MACRO_CAT_N - 1u);
     } else if (kind == KK_MACRO_AMT) {
-        macro_t *mc = lv_macro_cur();
-        macro_dest_t *dst = &mc->dest[lv_macro_line % NMACRO_DESTS];
-        k->label = "AMT";
+        int slot = arg & 1;
+        macro_t *mc = lv_patch_macro(lv_macro_edit);
+        macro_dest_t *dst = &mc->dest[slot];
+        k->label = slot ? "AMT 2" : "AMT 1";
         int pct = (int)dst->amt * 100 / 63;
         if (dst->amt > 0) { k->value[0] = '+'; vg_itoa(pct, k->value + 1); }
         else vg_itoa(pct, k->value);
@@ -885,10 +931,14 @@ static void lv_get_knobs(lv_knob_t k[4])
         }
         break;
     case PG_PATCH:
-        lv_knob_custom(&k[0], KK_MACRO_VAL, 0);
-        lv_knob_custom(&k[1], KK_MACRO_TRK, 0);
-        lv_knob_custom(&k[2], KK_MACRO_DEST, 0);
-        lv_knob_custom(&k[3], KK_MACRO_AMT, 0);
+        if (lv_patch_edit) {
+            lv_knob_custom(&k[0], KK_MACRO_DEST, 0);
+            lv_knob_custom(&k[1], KK_MACRO_AMT, 0);
+            lv_knob_custom(&k[2], KK_MACRO_DEST, 1);
+            lv_knob_custom(&k[3], KK_MACRO_AMT, 1);
+        } else {
+            for (int i = 0; i < 4; i++) lv_knob_custom(&k[i], KK_MACRO_VAL, i);
+        }
         break;
     case PG_PERF:
         for (int i = 0; i < 4; i++) lv_knob_custom(&k[i], KK_PERF_K, i);
@@ -983,20 +1033,20 @@ static void lv_knob_set_value(int i, int v)
         step_set_nudge(s, lv_clamp(v, -8, 7));
         break; }
     case KK_MACRO_VAL: {
-        macro_t *mc = lv_macro_cur();
+        macro_t *mc = &loom_macros[(int)q->id % LV_PATCH_MACROS];
+        mc->src = MS_KNOB;
         mc->val = (uint8_t)lv_clamp(v, 0, 127);
         break; }
-    case KK_MACRO_TRK: {
-        macro_t *mc = lv_macro_cur();
-        mc->dest[lv_macro_line % NMACRO_DESTS].trk = (uint8_t)lv_clamp(v, 0, NTRK - 1);
-        break; }
     case KK_MACRO_DEST: {
-        macro_t *mc = lv_macro_cur();
-        mc->dest[lv_macro_line % NMACRO_DESTS].dest = (uint8_t)lv_clamp(v, 0, 14);
+        lv_macro_line = (uint8_t)(q->id & 1);
+        lv_macro_set_catalog((uint32_t)lv_clamp(v, 0, (int)LV_MACRO_CAT_N - 1));
         break; }
     case KK_MACRO_AMT: {
-        macro_t *mc = lv_macro_cur();
-        mc->dest[lv_macro_line % NMACRO_DESTS].amt = (int8_t)lv_clamp(v, -64, 63);
+        int slot = q->id & 1;
+        macro_t *mc = lv_patch_macro(lv_macro_edit);
+        lv_macro_line = (uint8_t)slot;
+        mc->src = MS_KNOB;
+        mc->dest[slot].amt = (int8_t)lv_clamp(v, -64, 63);
         break; }
     case KK_PERF_K:
         lv_perf_k_set((int)q->id, v);
@@ -1039,8 +1089,11 @@ static void lv_knob_turn(int i, int steps)
     case KK_STEP_RATCH: nv = q->val + (steps > 0 ? 1 : -1); break;
     case KK_STEP_NUDGE: nv = q->val + steps; break;
     case KK_MACRO_VAL: nv = q->val + steps * (lv_shift ? 1 : 2); break;
-    case KK_MACRO_TRK: nv = ((q->val + steps) % NTRK + NTRK) % NTRK; break;
-    case KK_MACRO_DEST: nv = ((q->val + steps) % 15 + 15) % 15; break;
+    case KK_MACRO_DEST: {
+        int n = (int)LV_MACRO_CAT_N;
+        int st = steps * (lv_shift ? (int)LV_MACRO_CAT_PER_TRK : 1);
+        nv = ((q->val + st) % n + n) % n;
+        break; }
     case KK_MACRO_AMT: nv = q->val + steps * (lv_shift ? 1 : 2); break;
     case KK_PERF_K:
         nv = q->val + steps * ((q->id == 0) ? (lv_shift ? 1 : 4) : (lv_shift ? 1 : 2));
@@ -1065,7 +1118,6 @@ static void lv_knob_reset(int i)
     else if (q->kind == KK_STEP_RATCH) lv_knob_set_value(i, 1);
     else if (q->kind == KK_STEP_NUDGE) lv_knob_set_value(i, 0);
     else if (q->kind == KK_MACRO_VAL) lv_knob_set_value(i, 64);
-    else if (q->kind == KK_MACRO_TRK) lv_knob_set_value(i, 0);
     else if (q->kind == KK_MACRO_DEST) lv_knob_set_value(i, 0);
     else if (q->kind == KK_MACRO_AMT) lv_knob_set_value(i, 0);
     else if (q->kind == KK_PERF_K) lv_knob_set_value(i, q->id == 3 ? 100 : 0);
@@ -1263,7 +1315,7 @@ static int lv_xy_bind_from_knob(const lv_knob_t *q, lv_xy_bind_t *b)
     case KK_MASTER: b->kind = LVXY_MASTER; return 1;
     case KK_CLICK: b->kind = LVXY_CLICK; return 1;
     case KK_COUNTIN: b->kind = LVXY_COUNTIN; return 1;
-    case KK_MACRO_VAL: b->kind = LVXY_MACRO_VAL; b->id = (int16_t)lv_cur_macro(); return 1;
+    case KK_MACRO_VAL: b->kind = LVXY_MACRO_VAL; b->id = (int16_t)(q->id % LV_PATCH_MACROS); return 1;
     case KK_PERF_K: b->kind = LVXY_PERF_K; b->id = (int16_t)q->id; return 1;
     case KK_SMP_SLICES: b->kind = LVXY_SMP_SLICES; b->trk = (int16_t)(TSEL - trk); return 1;
     case KK_SMP_SCRUB: b->kind = LVXY_SMP_SCRUB; b->trk = (int16_t)(TSEL - trk); return 1;
@@ -1280,6 +1332,7 @@ static void lv_xy_sanitize(void)
     lv_xy_modal = lv_xy_learn = lv_xy_drag = 0;
     lv_smp_rec_slot = 0;
     lv_rec_ui_track = 0;
+    lv_patch_edit = 0; lv_macro_edit = 0; lv_macro_line = 0;
     lv_xy_sync_axis(0);
     lv_xy_sync_axis(1);
 }
@@ -1743,17 +1796,21 @@ static void lv_smp_zoom_rect(int *x, int *y, int *w, int *h)
 {
     *x = VX0 + VW0 - 82; *y = VY0 + 19; *w = 72; *h = 17;
 }
+static void lv_smp_play_rect(int *x, int *y, int *w, int *h)
+{
+    *x = VX0 + VW0 - 82 - 4 - 50; *y = VY0 + 19; *w = 50; *h = 17;
+}
 static void lv_smp_rec_rect(int *x, int *y, int *w, int *h)
 {
-    *x = VX0 + VW0 - 82 - 74; *y = VY0 + 19; *w = 68; *h = 17;
+    *x = VX0 + VW0 - 82 - 4 - 50 - 4 - 62; *y = VY0 + 19; *w = 62; *h = 17;
 }
 static void lv_smp_slot_rect(int *x, int *y, int *w, int *h)
 {
-    *x = VX0 + VW0 - 82 - 74 - 6 - 62; *y = VY0 + 19; *w = 62; *h = 17;
+    *x = VX0 + VW0 - 82 - 4 - 50 - 4 - 62 - 4 - 52; *y = VY0 + 19; *w = 52; *h = 17;
 }
 static void lv_smp_bank_rect(int *x, int *y, int *w, int *h)
 {
-    *x = VX0 + VW0 - 82 - 74 - 6 - 62 - 6 - 70; *y = VY0 + 19; *w = 70; *h = 17;
+    *x = VX0 + VW0 - 82 - 4 - 50 - 4 - 62 - 4 - 52 - 4 - 64; *y = VY0 + 19; *w = 64; *h = 17;
 }
 static void lv_smp_bank_slot_label(char *b, int max, uint8_t bank, uint8_t slot)
 {
@@ -1823,9 +1880,47 @@ static void lv_smp_slot_cycle(void)
     lv_str_cat(b, sizeof b, t);
     lv_toast(b);
 }
+static uint8_t lv_smp_audition, lv_smp_audition_track;
+static uint32_t lv_smp_audition_until;
+
+static void lv_smp_audition_stop(void)
+{
+    if (!lv_smp_audition) return;
+    lv_q_note(3u, 250u, lv_smp_audition_track, 60, 0, 0.0f);
+    lv_smp_audition = 0;
+}
+static uint32_t lv_smp_audition_ms(void)
+{
+    uint32_t zi = lv_smp_show_zone();
+    if (zi == 0xFFFFu) return 600u;
+    const smp_zone_t *z = smp_zone(zi);
+    if (!z || !z->n || !z->rate) return 600u;
+    uint64_t ms = (uint64_t)z->n * 1000u * 65536u / ((uint64_t)44100u * (uint64_t)z->rate);
+    if (ms < 200u) ms = 200u;
+    if (ms > 10000u) ms = 10000u;
+    return (uint32_t)ms;
+}
+static void lv_smp_audition_toggle(void)
+{
+    if (lv_rec_busy() || lv_bank_pending) return;
+    if (lv_smp_audition) {
+        int same = lv_smp_audition_track == song.sel;
+        lv_smp_audition_stop();
+        if (same) return;
+    }
+    lv_smp_audition_track = (uint8_t)song.sel;
+    lv_q_note(3u, 250u, lv_smp_audition_track, 60, 1, 0.9f);
+    lv_smp_audition = 1;
+    lv_smp_audition_until = fm1_ms + lv_smp_audition_ms();
+}
+static void lv_smp_audition_poll(void)
+{
+    if (lv_smp_audition && (int32_t)(fm1_ms - lv_smp_audition_until) >= 0) lv_smp_audition_stop();
+}
 static void lv_smp_bank_cycle(void)
 {
     if (lv_rec_busy()) return;
+    lv_smp_audition_stop();
     uint8_t nb = (uint8_t)((lv_smp_bank + 1u) % LV_USR_BANKS);
     lv_usr_bank_request(nb);
     lv_wave_zi = -2;
@@ -1841,6 +1936,7 @@ static void lv_smp_rec_toggle(void)
         lv_toast("STOPPING RECORDING");
         return;
     }
+    lv_smp_audition_stop();
     lv_rec_ui_track = (uint8_t)song.sel;
     lv_rec_start(lv_smp_rec_slot, lv_smp_bank);
     char b[32], t[4]; b[0] = 0;
@@ -1919,7 +2015,7 @@ static void lv_draw_sampler_ui(void)
         vg_text(sb, VX0 + 86, VY0 + 4, VG_MED, UFG, VG_LEFT);
     }
     vg_text(N_SMP_MODE[mode % SMP_NMODE], VX0 + VW0 - 10, VY0 + 4, VG_MED, col, VG_RIGHT);
-    vg_text("DRAG / PINCH", VX0 + 10, VY0 + 22, VG_SMALL, UMUTED, VG_LEFT);
+    vg_text("DRAG/PINCH", VX0 + 10, VY0 + 22, VG_SMALL, UMUTED, VG_LEFT);
     {
         int sx, sy, sw, sh; lv_smp_bank_rect(&sx, &sy, &sw, &sh);
         int busy = lv_rec_busy();
@@ -1938,14 +2034,21 @@ static void lv_draw_sampler_ui(void)
         int recording = lv_rec_recording();
         vg_round(rx, ry, rw, rh, 4, recording ? UYELLOW : URED);
         if (recording) {
-            vg_circle((float)(rx + 11), (float)(ry + 8), 3.5f, 0x05050A);
-            vg_text("STOP", rx + 37, ry + 2, VG_SMALL, 0x05050A, VG_CENTER);
+            vg_circle((float)(rx + 9), (float)(ry + 8), 3.2f, 0x05050A);
+            vg_text("STOP", rx + 35, ry + 2, VG_SMALL, 0x05050A, VG_CENTER);
         } else if (lv_rec_busy()) {
             vg_text("SAVE", rx + rw / 2, ry + 2, VG_SMALL, 0x05050A, VG_CENTER);
         } else {
-            vg_circle((float)(rx + 11), (float)(ry + 8), 3.5f, 0x05050A);
-            vg_text("REC", rx + 37, ry + 2, VG_SMALL, 0x05050A, VG_CENTER);
+            vg_circle((float)(rx + 9), (float)(ry + 8), 3.2f, 0x05050A);
+            vg_text("REC", rx + 35, ry + 2, VG_SMALL, 0x05050A, VG_CENTER);
         }
+        int px, py, pw, ph; lv_smp_play_rect(&px, &py, &pw, &ph);
+        int pdim = busy || lv_bank_pending;
+        vg_round(px, py, pw, ph, 4, pdim ? USEP : UGREEN);
+        if (lv_smp_audition) vg_frame(px, py, pw, ph, 1, 0xFFFFFF);
+        vg_tri((float)(px + 9), (float)(py + 5), (float)(px + 9), (float)(py + 12), (float)(px + 15), (float)(py + 8.5f),
+               pdim ? UMUTED : 0x05050A);
+        vg_text("PLAY", px + 32, py + 2, VG_SMALL, pdim ? UMUTED : 0x05050A, VG_CENTER);
     }
     int zx, zy, zw, zh; lv_smp_zoom_rect(&zx, &zy, &zw, &zh);
     vg_round(zx, zy, zw, zh, 4, UCELL2);
@@ -2039,7 +2142,7 @@ static void lv_draw_sampler_ui(void)
         if (fw > 0) vg_round(wx + 3, by + 1, fw > ww - 6 ? ww - 6 : fw, 14, 3, 0x5A1030);
         {
             char b[48]; b[0] = 0;
-            if (!lv_rec_saw_input()) lv_str_cat(b, sizeof b, "WAITING FOR INPUT - ALLOW MIC / AUDIO INPUT");
+            if (!lv_rec_saw_input()) lv_str_cat(b, sizeof b, "WAITING FOR INPUT - TAP AUDIO INPUT TOP BAR");
             else {
                 lv_str_cat(b, sizeof b, lv_rec_recording() ? "REC " : "STOPPING ");
                 char t[4]; lv_smp_bank_slot_label(t, sizeof t, lv_smp_bank, lv_smp_rec_slot);
@@ -2049,6 +2152,16 @@ static void lv_draw_sampler_ui(void)
                 lv_str_cat(b, sizeof b, " / 45s");
             }
             vg_text(b, wx + ww / 2, by + 1, VG_SMALL, lv_rec_saw_input() ? 0xFFFFFF : UYELLOW, VG_CENTER);
+            if (lv_rec_saw_input()) {
+                uint32_t lvl = lv_rec_level_get();
+                int lit = (int)((lvl * 8u) / 32767u);
+                if (lit > 8) lit = 8;
+                int mx0 = wx + ww - 64;
+                for (int k = 0; k < 8; k++) {
+                    uint32_t c = k < 5 ? 0x39FF88 : (k < 7 ? 0xFFE600 : 0xFF2A55);
+                    vg_round(mx0 + k * 7, by + 2, 5, 12, 1, k < lit ? c : UCELL2);
+                }
+            }
         }
     }
     /* footer: values + hints */
@@ -2063,8 +2176,8 @@ static void lv_draw_sampler_ui(void)
                 VX0 + VW0 - 10, VY0 + 160, VG_SMALL, UDIM, VG_RIGHT);
         vg_text("DRAG TRIM / SLICE / SCRUB HANDLES · PAN BODY · PINCH ZOOM",
                 VCX, VY0 + 180, VG_SMALL, UMUTED, VG_CENTER);
-        vg_text(lv_is_chop_mode() ? "PADS PLAY SLICES 1-16 · REC: IN 1 MIC TO A1-H8"
-                                  : "PADS PLAY SLICE NOTES · REC: IN 1 MIC TO A1-H8",
+        vg_text(lv_is_chop_mode() ? "PADS PLAY SLICES 1-16 · REC MIC / PLAY AUDITION"
+                                  : "PADS PLAY SLICES · REC MIC / PLAY AUDITION",
                 VCX, VY0 + 198, VG_SMALL, UMUTED, VG_CENTER);
     }
 }
@@ -2426,49 +2539,123 @@ static const char *const LV_PERF_FX_NAME[PF_M1] = {
     "FREEZE", "OCT +", "OCT -", "FLANGE", "PHASER", "REV THR", "ECHO THR", "GRAIN"
 };
 
+static void lv_draw_macro_dest_row(int m, int slot, int rx, int ry, int rw, int rh, int active)
+{
+    macro_t *mc = lv_patch_macro(m);
+    macro_dest_t *dst = &mc->dest[slot & 1];
+    uint32_t col = LV_PATCH_RGB;
+    vg_round(rx, ry, rw, rh, 4, active ? UCELL2 : USEP);
+    if (active) vg_frame(rx, ry, rw, rh, 1, col);
+    char pb[3] = {'P', (char)('1' + (slot & 1)), 0};
+    vg_text(pb, rx + 4, ry + 5, VG_SMALL, active ? UFG : UDIM, VG_LEFT);
+    if (!dst->dest) {
+        vg_text("OFF", rx + 28, ry + 4, VG_SMALL, UMUTED, VG_LEFT);
+        vg_text("0%", rx + rw - 5, ry + 5, VG_SMALL, UMUTED, VG_RIGHT);
+        return;
+    }
+    int trk = (int)(dst->trk % NTRK);
+    uint32_t ecol = lv_eng_col(lv_eng_of(trk));
+    vg_round(rx + 26, ry + 3, 24, 15, 3, ecol);
+    char tb[3] = {'T', (char)('1' + trk), 0};
+    vg_text(tb, rx + 38, ry + 4, VG_SMALL, 0x05050A, VG_CENTER);
+    const char *dn = macro_dest_name((uint8_t)trk, dst->dest);
+    vg_text(dn, rx + 56, ry + 3, VG_MED, ecol, VG_LEFT);
+    int pct = (int)dst->amt * 100 / 63;
+    char ab[16];
+    if (pct > 0) { ab[0] = '+'; vg_itoa(pct, ab + 1); }
+    else vg_itoa(pct, ab);
+    lv_str_cat(ab, sizeof ab, "%");
+    vg_text(ab, rx + rw - 5, ry + 4, VG_SMALL, dst->amt > 0 ? ecol : (dst->amt < 0 ? URED : UMUTED), VG_RIGHT);
+}
+
 static void lv_draw_patch(void)
 {
-    macro_t *mc = lv_macro_cur();
     uint32_t col = LV_PATCH_RGB;
     vg_round(VX0, VY0, VW0, VH0, 8, UCELL);
-    vg_text(lv_sub_title(lv_sub), VX0 + 10, VY0 + 12, VG_BIG, col, VG_LEFT);
-    vg_text("SRC", VX0 + 124, VY0 + 8, VG_SMALL, UDIM, VG_LEFT);
-    int sx, sy, sw, sh; lv_macro_src_rect(&sx, &sy, &sw, &sh);
-    vg_round(sx, sy, sw, sh, 6, UCELL2);
-    int src = lv_clamp(mc->src, 0, (int)(sizeof N_MSRC / sizeof N_MSRC[0]) - 1);
-    vg_text(N_MSRC[src], sx + sw / 2, sy + 4, VG_MED, mc->src ? col : UDIM, VG_CENTER);
-    char vb[8]; vg_itoa(mc->val, vb);
-    vg_text("VAL", VX0 + VW0 - 106, VY0 + 8, VG_SMALL, UDIM, VG_LEFT);
-    vg_text(vb, VX0 + VW0 - 10, VY0 + 4, VG_MED, UFG, VG_RIGHT);
-    vg_round(VX0 + VW0 - 104, VY0 + 26, 96, 6, 3, UTROUGH);
-    if (mc->val > 0) vg_round(VX0 + VW0 - 104, VY0 + 26, mc->val * 96 / 127, 6, 3, col);
-    for (int d = 0; d < (int)NMACRO_DESTS; d++) {
-        int rx, ry, rw, rh; lv_macro_row_rect(d, &rx, &ry, &rw, &rh);
-        int sel = d == (int)lv_macro_line;
-        macro_dest_t *dst = &mc->dest[d];
-        vg_round(rx, ry, rw, rh, 6, sel ? UCELL2 : USEP);
-        if (sel) vg_frame(rx, ry, rw, rh, 2, col);
-        char pb[4] = {'P', (char)('1' + d), 0};
-        vg_text(pb, rx + 8, ry + 12, VG_MED, sel ? UFG : UDIM, VG_LEFT);
-        int tx, ty, tw, th; lv_macro_trk_rect(d, &tx, &ty, &tw, &th);
-        vg_round(tx, ty, tw, th, 5, sel ? col : UCELL2);
-        vg_text(macro_trk_name(dst->trk), tx + tw / 2, ty + 5, VG_MED, sel ? 0x05050A : UFG, VG_CENTER);
-        int ax = tx + tw + 4, ay = ty + 13;
-        vg_line((float)ax, (float)ay, (float)(ax + 10), (float)ay, 2.0f, UDIM);
-        vg_line((float)(ax + 5), (float)(ay - 3), (float)(ax + 10), (float)ay, 2.0f, UDIM);
-        vg_line((float)(ax + 5), (float)(ay + 3), (float)(ax + 10), (float)ay, 2.0f, UDIM);
-        const char *dn = macro_dest_name(dst->trk, dst->dest);
-        int on = dst->dest != 0 && dst->amt != 0;
-        vg_text(dn, rx + 196, ry + 11, VG_MED, on ? UFG : (dst->dest ? col : UMUTED), VG_LEFT);
-        int pct = (int)dst->amt * 100 / 63;
-        char ab[16];
-        if (dst->amt > 0) { ab[0] = '+'; vg_itoa(pct, ab + 1); }
-        else vg_itoa(pct, ab);
-        lv_str_cat(ab, sizeof ab, "%");
-        vg_text(ab, rx + rw - 12, ry + 10, VG_MED, dst->amt > 0 ? col : (dst->amt < 0 ? URED : UMUTED), VG_RIGHT);
+    if (!lv_patch_edit) {
+        vg_text("PATCH", VX0 + 10, VY0 + 6, VG_MED, col, VG_LEFT);
+        vg_text("K1-K4 = MACRO 1-4 VALUES", VX0 + VW0 - 10, VY0 + 7, VG_SMALL, UMUTED, VG_RIGHT);
+        for (int m = 0; m < LV_PATCH_MACROS; m++) {
+            macro_t *mc = lv_patch_macro(m);
+            int cx, cy, cw, ch;
+            lv_macro_card_rect(m, &cx, &cy, &cw, &ch);
+            vg_round(cx, cy, cw, ch, 7, UCELL2);
+            vg_frame(cx, cy, cw, ch, 1, vg_mix(UCELL, col, 0.35f));
+            char b[24]; b[0] = 0;
+            lv_str_cat(b, sizeof b, "MACRO ");
+            char mb[4]; vg_itoa(m + 1, mb); lv_str_cat(b, sizeof b, mb);
+            vg_text(b, cx + 8, cy + 4, VG_MED, col, VG_LEFT);
+            char vb[8]; vg_itoa(lv_clamp(mc->val, 0, 127), vb);
+            vg_text(vb, cx + cw - 8, cy + 4, VG_MED, UFG, VG_RIGHT);
+            vg_round(cx + 8, cy + 19, cw - 16, 3, 2, UTROUGH);
+            int vw = lv_clamp((int)mc->val, 0, 127) * (cw - 16) / 127;
+            if (vw > 0) vg_round(cx + 8, cy + 19, vw, 3, 2, col);
+            for (int slot = 0; slot < LV_PATCH_DESTS; slot++) {
+                int rx, ry, rw, rh;
+                lv_macro_row_rect(m, slot, &rx, &ry, &rw, &rh);
+                lv_draw_macro_dest_row(m, slot, rx, ry, rw, rh, 0);
+            }
+        }
+        vg_text("TAP A DESTINATION TO EDIT · 2 DESTS PER MACRO", VCX, VY0 + 195, VG_SMALL, UMUTED, VG_CENTER);
+        return;
     }
-    vg_text("K1 VAL · K2 TRK · K3 DEST · K4 AMT", VX0 + 10, VY1 - 18, VG_SMALL, UMUTED, VG_LEFT);
-    vg_text("TAP ROW / SRC", VX0 + VW0 - 10, VY1 - 18, VG_SMALL, UMUTED, VG_RIGHT);
+    macro_t *mc = lv_patch_macro(lv_macro_edit);
+    char hb[48]; hb[0] = 0;
+    lv_str_cat(hb, sizeof hb, "EDIT MACRO ");
+    char nb[8]; vg_itoa(lv_macro_edit + 1, nb); lv_str_cat(hb, sizeof hb, nb);
+    lv_str_cat(hb, sizeof hb, " · VAL "); vg_itoa(lv_clamp(mc->val, 0, 127), nb); lv_str_cat(hb, sizeof hb, nb);
+    vg_text(hb, VX0 + 10, VY0 + 7, VG_MED, col, VG_LEFT);
+    int bx, by, bw, bh;
+    lv_macro_back_rect(&bx, &by, &bw, &bh);
+    vg_round(bx, by, bw, bh, 4, UCELL2);
+    vg_frame(bx, by, bw, bh, 1, col);
+    vg_text("BACK", bx + bw / 2, by + 3, VG_SMALL, UFG, VG_CENTER);
+    for (int slot = 0; slot < LV_PATCH_DESTS; slot++) {
+        int sx, sy, sw, sh;
+        lv_macro_slot_rect(slot, &sx, &sy, &sw, &sh);
+        lv_draw_macro_dest_row((int)lv_macro_edit, slot, sx, sy, sw, sh, slot == (lv_macro_line & 1));
+    }
+    int slot = lv_macro_line & 1;
+    macro_dest_t *adst = &mc->dest[slot];
+    uint32_t sel = lv_macro_dest_sel(adst);
+    char lb[48]; lb[0] = 0;
+    lv_str_cat(lb, sizeof lb, "DEST LIST · P"); char pn[2] = {(char)('1' + slot), 0}; lv_str_cat(lb, sizeof lb, pn);
+    vg_text(lb, VX0 + 10, VY0 + 73, VG_SMALL, col, VG_LEFT);
+    {
+        char cb[24]; cb[0] = 0;
+        vg_itoa((int)sel + 1, cb); lv_str_cat(cb, sizeof cb, "/");
+        char tt[8]; vg_itoa((int)LV_MACRO_CAT_N, tt); lv_str_cat(cb, sizeof cb, tt);
+        vg_text(cb, VX0 + VW0 - 10, VY0 + 73, VG_SMALL, UMUTED, VG_RIGHT);
+    }
+    int lx, ly, lw, lh;
+    lv_macro_list_rect(&lx, &ly, &lw, &lh);
+    vg_round(lx, ly, lw, lh, 5, UTROUGH);
+    uint32_t first = lv_macro_list_first(sel);
+    for (int vis = 0; vis < 8; vis++) {
+        uint32_t idx = first + (uint32_t)vis;
+        if (idx >= LV_MACRO_CAT_N) break;
+        int rx, ry, rw, rh;
+        lv_macro_list_row_rect(vis, &rx, &ry, &rw, &rh);
+        int isSel = (int)idx == (int)sel;
+        if (isSel) {
+            vg_round(rx + 1, ry + 1, rw - 2, rh - 1, 3, UCELL2);
+            vg_frame(rx + 1, ry + 1, rw - 2, rh - 1, 1, col);
+        }
+        uint8_t trk = 0, dest = 0;
+        lv_macro_cat_unpack(idx, &trk, &dest);
+        if (!dest) {
+            vg_text("OFF", rx + 8, ry + 1, VG_SMALL, isSel ? UFG : UDIM, VG_LEFT);
+        } else {
+            uint32_t ecol = lv_eng_col(lv_eng_of(trk));
+            vg_round(rx + 5, ry + 1, 24, 11, 2, ecol);
+            char tkb[3] = {'T', (char)('1' + trk), 0};
+            vg_text(tkb, rx + 17, ry + 1, VG_SMALL, 0x05050A, VG_CENTER);
+            vg_text(lv_eng_short(lv_eng_of(trk)), rx + 33, ry + 1, VG_SMALL, isSel ? UDIM : UMUTED, VG_LEFT);
+            const char *dn = macro_dest_name(trk, dest);
+            vg_text(dn, rx + 64, ry + 1, VG_SMALL, ecol, VG_LEFT);
+        }
+    }
+    vg_text("K1/K3 DEST · K2/K4 -/+ AMT · SHIFT: TRACK · TAP P1/P2", VCX, VY0 + 195, VG_SMALL, UMUTED, VG_CENTER);
 }
 
 static void lv_draw_perf(void)
@@ -3061,8 +3248,10 @@ static void lv_section_press(int sec)
 {
     if (sec >= 0 && sec < 6) lv_tab_press(sec);
     else if (sec == 6) {
-        if (lv_page == PG_PATCH) lv_sub = (uint8_t)((lv_sub + 1u) % (uint32_t)NMACROS);
-        else lv_set_page(PG_PATCH, 0);
+        if (lv_page == PG_PATCH) {
+            if (lv_patch_edit) lv_patch_back();
+            else lv_toast("PATCH: TAP A DESTINATION TO EDIT");
+        } else lv_set_page(PG_PATCH, 0);
     } else if (sec == 7) lv_open_perf_modal();
 }
 static void lv_perf_pad_action_v(int p, float vel)
@@ -3112,10 +3301,10 @@ static int lv_sampler_page(void) { return lv_page == PG_SOUND && lv_sub == 4 && 
 #define FO_MIXROW 80     /* 80..87 */
 #define FO_STEPTOG 90
 #define FO_PATROW 100    /* 100..112: 13 factory patterns */
-#define FO_MACRO_SRC 120
-#define FO_MACRO_ROW 121 /* 121..123 */
-#define FO_MACRO_TRK 124 /* 124..126 */
-#define FO_MACRO_DEST 127/* 127..129 */
+#define FO_PATCH_ROW 120    /* 120..127: 4 macros x 2 destinations */
+#define FO_PATCH_LIST 128   /* 128..135: 8 visible picker rows */
+#define FO_PATCH_BACK 136
+#define FO_PATCH_SLOT 137   /* 137..138: focused destination slot */
 #define FO_TM_BYPASS 139
 #define FO_TM_VOL 140
 #define FO_TM_PAN 141
@@ -3131,6 +3320,7 @@ static int lv_sampler_page(void) { return lv_page == PG_SOUND && lv_sub == 4 && 
 #define FO_SMP_REC 171
 #define FO_SMP_SLOT 172
 #define FO_SMP_BANK 173
+#define FO_SMP_PLAY 174
 #define FO_ARP_CELL 200  /* 200..311: 7 x 16 lane cells */
 
 static void lv_focus_register(void)
@@ -3211,15 +3401,23 @@ static void lv_focus_register(void)
         if (lv_page == PG_SEQ && lv_sub == 0 && vf_active()) vf_button(FO_STEPTOG, VX0, VY0, VW0, VH0);
         if (lv_page == PG_PATCH) {
             int x, y, w, h;
-            lv_macro_src_rect(&x, &y, &w, &h);
-            vf_button(FO_MACRO_SRC, x, y, w, h);
-            for (int d = 0; d < (int)NMACRO_DESTS; d++) {
-                lv_macro_row_rect(d, &x, &y, &w, &h);
-                vf_button(FO_MACRO_ROW + d, x, y, w, h);
-                lv_macro_trk_rect(d, &x, &y, &w, &h);
-                vf_button(FO_MACRO_TRK + d, x, y, w, h);
-                lv_macro_dest_rect(d, &x, &y, &w, &h);
-                vf_button(FO_MACRO_DEST + d, x, y, w, h);
+            if (lv_patch_edit) {
+                lv_macro_back_rect(&x, &y, &w, &h);
+                vf_button(FO_PATCH_BACK, x, y, w, h);
+                for (int slot = 0; slot < LV_PATCH_DESTS; slot++) {
+                    lv_macro_slot_rect(slot, &x, &y, &w, &h);
+                    vf_button(FO_PATCH_SLOT + slot, x, y, w, h);
+                }
+                for (int vis = 0; vis < 8; vis++) {
+                    lv_macro_list_row_rect(vis, &x, &y, &w, &h);
+                    vf_button(FO_PATCH_LIST + vis, x, y, w, h);
+                }
+            } else {
+                for (int m = 0; m < LV_PATCH_MACROS; m++)
+                    for (int slot = 0; slot < LV_PATCH_DESTS; slot++) {
+                        lv_macro_row_rect(m, slot, &x, &y, &w, &h);
+                        vf_button(FO_PATCH_ROW + m * LV_PATCH_DESTS + slot, x, y, w, h);
+                    }
             }
         }
         if (lv_page == PG_ARP && lv_sub == 0) {
@@ -3239,6 +3437,8 @@ static void lv_focus_register(void)
             vf_button(FO_SMP_SLOT, x, y, w, h);
             lv_smp_bank_rect(&x, &y, &w, &h);
             vf_button(FO_SMP_BANK, x, y, w, h);
+            lv_smp_play_rect(&x, &y, &w, &h);
+            vf_button(FO_SMP_PLAY, x, y, w, h);
         }
     } else {
         for (int i = 0; i < (int)NPATTERNS && i < 14; i++) {
@@ -3261,6 +3461,7 @@ static void lv_focus_press(int id)
     else if (id == FO_SMP_REC) lv_smp_rec_toggle();
     else if (id == FO_SMP_SLOT) lv_smp_slot_cycle();
     else if (id == FO_SMP_BANK) lv_smp_bank_cycle();
+    else if (id == FO_SMP_PLAY) lv_smp_audition_toggle();
     else if (id >= FO_TAB && id < FO_TAB + LV_NSEC) {
         if (lv_nav_open) lv_nav_choose_section(id - FO_TAB);
         else lv_section_press(id - FO_TAB);
@@ -3280,14 +3481,19 @@ static void lv_focus_press(int id)
         lv_step_toggle_cursor(song.sel, lv_drum_lane);
     } else if (id >= FO_PATROW && id < FO_PATROW + (int)NPATTERNS) {
         lv_pat_load_row(id - FO_PATROW, 0);
-    } else if (id == FO_MACRO_SRC) {
-        lv_macro_cycle_src();
-    } else if (id >= FO_MACRO_ROW && id < FO_MACRO_ROW + (int)NMACRO_DESTS) {
-        lv_macro_select_row(id - FO_MACRO_ROW);
-    } else if (id >= FO_MACRO_TRK && id < FO_MACRO_TRK + (int)NMACRO_DESTS) {
-        lv_macro_cycle_trk(id - FO_MACRO_TRK);
-    } else if (id >= FO_MACRO_DEST && id < FO_MACRO_DEST + (int)NMACRO_DESTS) {
-        lv_macro_cycle_dest(id - FO_MACRO_DEST);
+    } else if (id == FO_PATCH_BACK) {
+        lv_patch_back();
+    } else if (id >= FO_PATCH_SLOT && id < FO_PATCH_SLOT + LV_PATCH_DESTS) {
+        lv_macro_select_row(id - FO_PATCH_SLOT);
+    } else if (id >= FO_PATCH_ROW && id < FO_PATCH_ROW + LV_PATCH_MACROS * LV_PATCH_DESTS) {
+        int n = id - FO_PATCH_ROW;
+        lv_patch_enter_edit(n / LV_PATCH_DESTS, n % LV_PATCH_DESTS);
+    } else if (id >= FO_PATCH_LIST && id < FO_PATCH_LIST + 8) {
+        int vis = id - FO_PATCH_LIST;
+        macro_t *mc = lv_patch_macro(lv_macro_edit);
+        uint32_t sel = lv_macro_dest_sel(&mc->dest[lv_macro_line & 1]);
+        uint32_t idx = lv_macro_list_first(sel) + (uint32_t)vis;
+        if (idx < LV_MACRO_CAT_N) lv_macro_set_catalog(idx);
     } else if (id == FO_TM_BYPASS) {
         lv_track_bypass_toggle(song.sel);
     } else if (id == FO_TM_VOL) {
@@ -3315,6 +3521,7 @@ void vibe_on_draw(uint16_t *fb)
 {
     lv_rec_ui_poll();
     if (lv_usr_bank_poll()) lv_wave_zi = -2;
+    lv_smp_audition_poll();
     lv_scope_update();
     lv_daw_sync_all();
     lv_nav_expire();
@@ -3969,6 +4176,8 @@ static void lv_touch_down(int x, int y)
         if (x >= sx && x < sx + sw && y >= sy && y < sy + sh) { lv_smp_slot_cycle(); return; }
         lv_smp_rec_rect(&sx, &sy, &sw, &sh);
         if (x >= sx && x < sx + sw && y >= sy && y < sy + sh) { lv_smp_rec_toggle(); return; }
+        lv_smp_play_rect(&sx, &sy, &sw, &sh);
+        if (x >= sx && x < sx + sw && y >= sy && y < sy + sh) { lv_smp_audition_toggle(); return; }
         int zx, zy, zw, zh; lv_smp_zoom_rect(&zx, &zy, &zw, &zh);
         if (x >= zx && x < zx + zw && y >= zy && y < zy + zh) { lv_smp_cycle_zoom(); return; }
         int wx, wy, ww, wh; lv_smp_wave_rect(&wx, &wy, &ww, &wh);
@@ -3991,17 +4200,39 @@ static void lv_touch_down(int x, int y)
         return;
     }
     if (lv_page == PG_PATCH) {
-        int x0, y0, w0, h0;
-        lv_macro_src_rect(&x0, &y0, &w0, &h0);
-        if (x >= x0 && x < x0 + w0 && y >= y0 && y < y0 + h0) { lv_macro_cycle_src(); return; }
-        for (int d = 0; d < (int)NMACRO_DESTS; d++) {
-            int rx, ry, rw, rh; lv_macro_row_rect(d, &rx, &ry, &rw, &rh);
-            if (x < rx || x >= rx + rw || y < ry || y >= ry + rh) continue;
-            lv_macro_trk_rect(d, &x0, &y0, &w0, &h0);
-            if (x >= x0 && x < x0 + w0 && y >= y0 && y < y0 + h0) { lv_macro_cycle_trk(d); return; }
-            lv_macro_dest_rect(d, &x0, &y0, &w0, &h0);
-            if (x >= x0 && x < x0 + w0 && y >= y0 && y < y0 + h0) { lv_macro_cycle_dest(d); return; }
-            lv_macro_select_row(d);
+        if (!lv_patch_edit) {
+            for (int m = 0; m < LV_PATCH_MACROS; m++) {
+                int cx, cy, cw, ch;
+                lv_macro_card_rect(m, &cx, &cy, &cw, &ch);
+                if (x < cx || x >= cx + cw || y < cy || y >= cy + ch) continue;
+                for (int slot = 0; slot < LV_PATCH_DESTS; slot++) {
+                    int rx, ry, rw, rh;
+                    lv_macro_row_rect(m, slot, &rx, &ry, &rw, &rh);
+                    if (x >= rx && x < rx + rw && y >= ry && y < ry + rh) { lv_patch_enter_edit(m, slot); return; }
+                }
+                lv_patch_enter_edit(m, 0);
+                return;
+            }
+            return;
+        }
+        int bx, by, bw, bh;
+        lv_macro_back_rect(&bx, &by, &bw, &bh);
+        if (x >= bx && x < bx + bw && y >= by && y < by + bh) { lv_patch_back(); return; }
+        for (int slot = 0; slot < LV_PATCH_DESTS; slot++) {
+            int sx, sy, sw, sh;
+            lv_macro_slot_rect(slot, &sx, &sy, &sw, &sh);
+            if (x >= sx && x < sx + sw && y >= sy && y < sy + sh) { lv_macro_line = (uint8_t)slot; return; }
+        }
+        int lx, ly, lw, lh;
+        lv_macro_list_rect(&lx, &ly, &lw, &lh);
+        if (x >= lx && x < lx + lw && y >= ly && y < ly + lh) {
+            int vis = (y - ly) / 13;
+            if (vis >= 0 && vis < 8) {
+                macro_t *mc = lv_patch_macro(lv_macro_edit);
+                uint32_t sel = lv_macro_dest_sel(&mc->dest[lv_macro_line & 1]);
+                uint32_t idx = lv_macro_list_first(sel) + (uint32_t)vis;
+                if (idx < LV_MACRO_CAT_N) lv_macro_set_catalog(idx);
+            }
             return;
         }
         return;
