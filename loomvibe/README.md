@@ -2,6 +2,8 @@
 
 **LoomVibe** (this repository, a fork of Co-oscillator/Loom FM-1) adapts the Loom groovebox to the [VIBE FM SDK](https://github.com/Vibe-FM-SDK/vibe-fm-sdk) (SDK 31, protocol 7). One `.wasm` runs in the VIBE emulator / Playground, in VIBE FM VST, and natively on the VIBE hardware family.
 
+**Version 1.7.1** fixes the X/Y pad controls: the **LEARN X / LEARN Y** buttons now sit above the host soft-key strip (y < 282), so taps on them no longer open the hidden F1–F6 actions underneath (MIX/PAT/PREV/NEXT/SAVE/GLOB); the bottom soft keys are ignored while the pad modal is open. `firmware.json` now uses `"touch": "drag"` so X/Y pad and SAMPLER waveform drags reach the firmware instead of the host knob columns, while the four top value cards keep their own drag handling and FOCUS.
+
 **Version 1.7** adds microphone sampling on the SAMPLER page and a full-screen X/Y performance pad with knob-turn learn:
 
 - **Microphone sampling into USR1–USR3** — on a SAMPLE track's **SOUND > SAMPLER** page, tap **SLOT USR1** to choose a user slot, tap **REC** to request audio input (`VIBE_REQ_AUDIO_INPUT`, IN 1 microphone mode), then tap **STOP** (or let the 7.2 s cap finish). Input is decimated to 22.05 kHz mono IMA-ADPCM (the built-in zone format), written as a valid FSMP user slot (`usr1.smp`…`usr3.smp` via `vibe_store_*`) and selected automatically on the recording track. In the Chrome Playground, after REC asks, click the top-bar **Audio input** button and allow the microphone; on VIBE FM hardware plug the mic into **IN 1**; in the VST use the host's audio input/sidechain routing. Headphones are recommended to avoid feedback.

@@ -1,7 +1,8 @@
 {
   "name": "LOOMVIBE",
-  "version": "1.7",
+  "version": "1.7.1",
   "author": "Loom FM-1 / VIBE FM SDK port",
   "description": "Loom 8-track freely-assignable groovebox (14 engines, bypass, unified sampler + mic recording, X/Y learn pad, multi-lane arp, live FX + grain cloud modulation, 64-step seq) for VIBE FM",
-  "license": "GPL-3.0-only"
+  "license": "GPL-3.0-only",
+  "touch": "drag"
 }

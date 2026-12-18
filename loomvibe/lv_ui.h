@@ -1076,7 +1076,7 @@ static void lv_knob_reset(int i)
 #define XY_PAD_X 12
 #define XY_PAD_Y 34
 #define XY_PAD_W 456
-#define XY_PAD_H 228
+#define XY_PAD_H 198
 static void lv_xy_pad_rect(int *x, int *y, int *w, int *h)
 {
     *x = XY_PAD_X; *y = XY_PAD_Y; *w = XY_PAD_W; *h = XY_PAD_H;
@@ -1087,11 +1087,11 @@ static void lv_xy_close_rect(int *x, int *y, int *w, int *h)
 }
 static void lv_xy_learn_x_rect(int *x, int *y, int *w, int *h)
 {
-    *x = 12; *y = 286; *w = 126; *h = 26;
+    *x = 12; *y = 258; *w = 126; *h = 22;   /* above the soft-key strip (y >= 282 is host F1-F6) */
 }
 static void lv_xy_learn_y_rect(int *x, int *y, int *w, int *h)
 {
-    *x = 342; *y = 286; *w = 126; *h = 26;
+    *x = 342; *y = 258; *w = 126; *h = 22;
 }
 static int lv_xy_valid(const lv_xy_bind_t *b)
 {
@@ -1382,17 +1382,18 @@ static void lv_draw_xy_modal(void)
     {
         char b[48];
         lv_xy_target_text(0, b, sizeof b);
-        vg_text(b, 12, 266, VG_MED, UACC, VG_LEFT);
+        vg_text(b, 12, 236, VG_MED, UACC, VG_LEFT);
         lv_xy_target_text(1, b, sizeof b);
-        vg_text(b, 246, 266, VG_MED, 0xD946FF, VG_LEFT);
+        vg_text(b, 246, 236, VG_MED, 0xD946FF, VG_LEFT);
     }
     int lx, ly, lw, lh;
     lv_xy_learn_x_rect(&lx, &ly, &lw, &lh);
     vg_round(lx, ly, lw, lh, 6, UACC);
-    vg_text("LEARN X", lx + lw / 2, ly + 5, VG_MED, 0x05050A, VG_CENTER);
+    vg_text("LEARN X", lx + lw / 2, ly + 3, VG_MED, 0x05050A, VG_CENTER);
     lv_xy_learn_y_rect(&lx, &ly, &lw, &lh);
     vg_round(lx, ly, lw, lh, 6, 0xD946FF);
-    vg_text("LEARN Y", lx + lw / 2, ly + 5, VG_MED, 0x05050A, VG_CENTER);
+    vg_text("LEARN Y", lx + lw / 2, ly + 3, VG_MED, 0x05050A, VG_CENTER);
+    vg_text("BOTTOM SOFT KEYS PAUSED WHILE X/Y PAD IS OPEN", VCX, 293, VG_SMALL, UMUTED, VG_CENTER);
 }
 static void lv_draw_xy_learn_overlay(void)
 {
@@ -3394,6 +3395,7 @@ static void lv_button_event(const vibe_event *e)
     }
     if (lv_xy_modal) {
         if (id == VB_RETURN || id == VB_HOME || id == VB_MENU) { lv_xy_modal = 0; lv_xy_drag = 0; return; }
+        if (id >= VB_F1 && id <= VB_F6) return;   /* bottom strip is covered by the modal: ignore hidden soft keys */
         if (id != VB_PLAY && id != VB_STOP && id != VB_REC && id != VB_OCT_DOWN && id != VB_OCT_UP) {
             lv_xy_modal = 0; lv_xy_drag = 0;
         }
@@ -3601,6 +3603,44 @@ static void lv_encoder_event(int id, float val)
 /* ---- touch: handles, pinch zoom, modals, rail, pages ---- */
 static uint8_t lv_tm_drag = 0;
 static int16_t lv_touch_btn_id = -1;
+static int8_t lv_touch_card = -1;
+static int lv_touch_card_y = 0;
+
+/* firmware.json "touch":"drag" gives every drag to the firmware (no host knob columns); the
+ * four top value cards keep their up/down drag here, sending the same encoder events. */
+static int lv_touch_card_drag(const vibe_event *e)
+{
+    if (e->type != VIBE_EV_TOUCH) return 0;
+    int x = VIBE_TOUCH_X(e), y = VIBE_TOUCH_Y(e);
+    if (e->id == VIBE_TOUCH_UP) {
+        if (lv_touch_card >= 0) { lv_touch_card = -1; return 1; }
+        return 0;
+    }
+    if (e->id == VIBE_TOUCH_MOVE) {
+        if (lv_touch_card < 0) return 0;
+        if (lv_help || lv_xy_modal || lv_track_modal || lv_perf_modal || lv_nav_open) { lv_touch_card = -1; return 1; }
+        int dy = lv_touch_card_y - y;
+        lv_touch_card_y = y;
+        if (dy) lv_encoder_event(VE_1 + lv_touch_card, (float)dy / 5.0f);
+        return 1;
+    }
+    if (e->id != VIBE_TOUCH_DOWN) return 0;
+    lv_touch_card = -1;
+    if (lv_help || lv_xy_modal || lv_track_modal || lv_perf_modal || lv_nav_open) return 0;
+    if (lv_page == PG_PAT || vf_active()) return 0;
+    if (y < CARD_Y || y >= CARD_Y + CARD_H) return 0;
+    for (int i = 0; i < 4; i++) {
+        int cx = CARD_X(i);
+        if (x < cx || x >= cx + CARD_W) continue;
+        lv_knob_t k[4];
+        lv_get_knobs(k);
+        if (!k[i].kind && !(k[i].label && k[i].label[0])) return 0;
+        lv_touch_card = (int8_t)i;
+        lv_touch_card_y = y;
+        return 1;
+    }
+    return 0;
+}
 
 static void lv_tm_set_vol(int x)
 {
@@ -3960,6 +4000,7 @@ static void lv_touch_up(int x, int y)
 void vibe_on_event(const vibe_event *e)
 {
     lv_lp_poll();
+    if (lv_touch_card_drag(e)) { lv_daw_sync_all(); return; }
     int fid = -1;
     int r = vf_event(e, &fid);
     if (r == VF_PRESS) {
