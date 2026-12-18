@@ -448,6 +448,7 @@ void fx_sidechain_trigger(uint32_t lane, uint32_t vel);
 int32_t fx_sidechain_env(void);
 
 static track_t trk[NTRK];        /* the instrument: 8 freely assignable tracks */
+static uint8_t lfo_trk[NTRK];    /* LoomVibe 2.0: each track's LFO source -> target track (0..7), default self */
 static song_t song;
 #define TSEL (&trk[song.sel])    /* the selected track */
 

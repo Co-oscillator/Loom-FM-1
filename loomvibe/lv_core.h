@@ -359,6 +359,7 @@ static void lv_engine_boot(void)
     click_mode = 0; click_lvl = 1; cin_bars = 0;
     lv_mfilter = 0;
     lv_mres = 0;
+    for (uint32_t i = 0; i < NTRK; i++) lfo_trk[i] = (uint8_t)i;
     fm1_in.notes = 0; fm1_in.buttons = 0;
     ctl_surface = 0;
     panic_req = 0; transport_req = 0;
@@ -692,7 +693,7 @@ static lv_xy_bind_t lv_xy_bind[2];
 
 /* ---- state file (vibe_store_*) ---- */
 #define LV_SAVE_MAGIC 0x4C564231u   /* "LVB1" */
-#define LV_SAVE_VER   7u            /* v7: XY pad learned target indices; v6: free tracks + bypass */
+#define LV_SAVE_VER   8u            /* v8: LFO track routing; v7: XY pad learned target indices; v6: free tracks + bypass */
 #define LV_SAVE_TRK_OLD 5u          /* v2/v3: T1..T4 + DRM */
 #define LV_LEGACY_DRUM_TRK (NTRK - 1u)  /* index 7: old v2..v5 DRM slot (now track 8) */
 typedef struct {
@@ -714,6 +715,7 @@ typedef struct {
     macro_t macros[NMACROS];
     smp_ui_t smpui[NTRK];
     lv_xy_bind_t xy[2];         /* v7: learned parameter binding per X/Y axis */
+    uint8_t lfo_trk[NTRK];      /* v8: per-track LFO target track (0..7; default self) */
 } lv_save_t;
 static lv_save_t lv_save;
 static uint8_t lv_solo_mask, lv_arm_mask;
@@ -745,6 +747,7 @@ static void lv_store_save(void)
     memcpy(lv_save.smpui, smp_ui, sizeof lv_save.smpui);
     lv_save.xy[0] = lv_xy_bind[0];
     lv_save.xy[1] = lv_xy_bind[1];
+    for (uint32_t i = 0; i < NTRK; i++) lv_save.lfo_trk[i] = (uint8_t)(lfo_trk[i] % NTRK);
     vibe_store_write("loomvibe.sav", &lv_save, (int)sizeof lv_save);
 }
 static uint8_t lv_remap_old_mask(uint8_t m)
@@ -786,13 +789,15 @@ static int lv_store_load(int boot)
     const int v4_size = (int)offsetof(lv_save_t, smpui);
     const int v5_size = (int)(((offsetof(lv_save_t, smpui) + 7u * sizeof(smp_ui_t)) + 3u) & ~(size_t)3u);
     const int v6_size = (int)offsetof(lv_save_t, xy);
+    const int v7_size = (int)offsetof(lv_save_t, lfo_trk);
     int is_old = (lv_save.ver == 2u || lv_save.ver == 3u) && r == old_size;
     int is_v4 = lv_save.ver == 4u && r == v4_size;
     int is_v5 = lv_save.ver == 5u && r == v5_size;
     int is_v6 = lv_save.ver == 6u && r == v6_size;
-    int is_v7 = lv_save.ver == LV_SAVE_VER && r == (int)sizeof lv_save;
-    if (!is_old && !is_v4 && !is_v5 && !is_v6 && !is_v7) return 0;
-    int is_new = is_v4 || is_v5 || is_v6 || is_v7;
+    int is_v7 = lv_save.ver == 7u && r == v7_size;
+    int is_v8 = lv_save.ver == LV_SAVE_VER && r == (int)sizeof lv_save;
+    if (!is_old && !is_v4 && !is_v5 && !is_v6 && !is_v7 && !is_v8) return 0;
+    int is_new = is_v4 || is_v5 || is_v6 || is_v7 || is_v8;
 
     if (is_old) {
         /* v2/v3 stored T1..T4 + DRM (index 4). Move old DRM to track 8 (index 7) and fill T5..T7 defaults;
@@ -861,7 +866,7 @@ static int lv_store_load(int boot)
             }
         }
     }
-    if (is_v7 || is_v6) {
+    if (is_v8 || is_v7 || is_v6) {
         memcpy(smp_ui, lv_save.smpui, sizeof smp_ui);
     } else if (is_v5) {
         smp_ui_init_all();
@@ -870,7 +875,7 @@ static int lv_store_load(int boot)
         smp_ui_init_all();
     }
     lv_mfilter = 0; lv_mres = 0;
-    if (is_v7) {
+    if (is_v8 || is_v7) {
         lv_xy_bind[0] = lv_save.xy[0];
         lv_xy_bind[1] = lv_save.xy[1];
         lv_smp_bank = lv_save.rsv[2] < LV_USR_BANKS ? lv_save.rsv[2] : 0u;   /* v1.8: bank in reserved byte (0 = bank A for v1.7 saves) */
@@ -880,6 +885,8 @@ static int lv_store_load(int boot)
         lv_xy_bind[0] = lv_xy_bind[1] = (lv_xy_bind_t){0, 0, 0};
         lv_smp_bank = 0;
     }
+    for (uint32_t i = 0; i < NTRK; i++)
+        lfo_trk[i] = (is_v8 && lv_save.lfo_trk[i] < NTRK) ? lv_save.lfo_trk[i] : (uint8_t)i;
     for (uint32_t p = 0; p < NTRK; p++) smp_ui_sanitize(&smp_ui[p]);
     vibe_tempo_set((float)song.g[G_BPM]);
     if (!boot) lv_usr_bank_request(lv_smp_bank);

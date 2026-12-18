@@ -119,7 +119,9 @@ static const char *const LV_HELP[] = {
     "PADS", "chords 1-8, 9-16 strummed; SEQ: steps; MIX: mute/solo; LIVE FX: 4x4 pad mirror; SAMPLER: slices",
     "X/Y PAD", "top X/Y button: default X=master filter, Y=master resonance; LEARN X/Y then turn any knob to reassign; RETURN restores defaults",
     "SAMPLER REC", "SAMPLE track SOUND>SAMPLER: BANK A-H + SLOT 1-8, REC captures IN 1 mic up to 45s, STOP saves, green PLAY auditions",
-    "SCOPE", "SOUND EDIT pages: live engine-coloured oscilloscope; older frames recede and fade upward",
+    "SCOPE / ENV", "SOUND EDIT live engine-coloured oscilloscope; AMP/FILTER envelope lines use the active track's engine colour",
+    "ARP PAGES", "PATTERN: MODE/ROOT/SCALE/TRANS + mode-linked piano roll; ARP 2: SWING/PROB/WEIRD/QNT; LANES: RATE/OCT/GATE/HOLD; CHORD",
+    "LFO TRACK", "LFO 2 K4 TRACK routes this track's LFO to another track's LFO destinations; several LFOs combine on one target",
     "REC STOP PLAY", "transport and live recording",
     "HOME", "this overview (hold 1 s: firmware library)",
 };
@@ -222,7 +224,7 @@ static const char *lv_sub_title(int i)
 {
     static const char *const ENV_T[4] = {"AMP ENV", "FLT ENV", "ENV MOD", "SYNC"};
     static const char *const LFO_T[3] = {"LFO", "DEST", "LFO 2"};
-    static const char *const ARP_T[4] = {"LANES", "ARP 2", "SCALE", "CHORD"};
+    static const char *const ARP_T[4] = {"PATTERN", "ARP 2", "LANES", "CHORD"};
     static const char *const FX_T[8] = {"FX", "SLICER", "INSERT", "INS 2", "TAPE", "REVERB", "CHORUS", "SIDE"};
     static const char *const SEQ_T[2] = {"GRID", "TRACK"};
     static const char *const MIX_T[2] = {"LEVELS", "FX LEVELS"};
@@ -629,7 +631,7 @@ enum {
     KK_TRACK = 1, KK_GLOBAL, KK_SC, KK_MASTER, KK_CLICK, KK_COUNTIN,
     KK_STEP_NOTE, KK_STEP_VEL, KK_STEP_CHANCE, KK_STEP_RATCH, KK_STEP_NUDGE,
     KK_MACRO_VAL, KK_MACRO_DEST, KK_MACRO_AMT, KK_PERF_K,
-    KK_SMP_SLICES, KK_SMP_SCRUB, KK_MFILTER, KK_MRESO
+    KK_SMP_SLICES, KK_SMP_SCRUB, KK_MFILTER, KK_MRESO, KK_LFO_TRK
 };
 static uint32_t lv_smp_part(void)
 {
@@ -773,6 +775,15 @@ static void lv_knob_custom(lv_knob_t *k, int kind, int arg)
         vg_itoa(v, k->value);
         k->min = 0; k->max = 127; k->val = v;
         k->norm = v / 127.0f;
+    } else if (kind == KK_LFO_TRK) {
+        int self = (int)(TSEL - trk);
+        int v = lv_clamp((int)lfo_trk[self], 0, NTRK - 1);
+        k->label = "TRACK";
+        k->value[0] = 'T';
+        k->value[1] = (char)('1' + v);
+        k->value[2] = 0;
+        k->min = 0; k->max = NTRK - 1; k->val = v;
+        k->norm = (float)v / (float)(NTRK - 1);
     } else if (kind == KK_MACRO_VAL) {
         int m = lv_clamp(arg, 0, LV_PATCH_MACROS - 1);
         static const char *const ML[LV_PATCH_MACROS] = {"MACRO 1", "MACRO 2", "MACRO 3", "MACRO 4"};
@@ -895,19 +906,20 @@ static void lv_get_knobs(lv_knob_t k[4])
             static const uint16_t IDs[4] = {P_LD_PIT, P_LD_FLT, P_LD_SHP, P_LD_AMP};
             for (int i = 0; i < 4; i++) lv_knob_param(&k[i], KK_TRACK, IDs[i]);
         } else {
-            static const uint16_t IDs[4] = {P_LSYNC, P_LTRIG, P_LPOL, P_LPHASE};
-            for (int i = 0; i < 4; i++) lv_knob_param(&k[i], KK_TRACK, IDs[i]);
+            static const uint16_t IDs[3] = {P_LSYNC, P_LTRIG, P_LPOL};
+            for (int i = 0; i < 3; i++) lv_knob_param(&k[i], KK_TRACK, IDs[i]);
+            lv_knob_custom(&k[3], KK_LFO_TRK, 0);
         }
         break;
     case PG_ARP:
         if (lv_sub == 0) {
-            static const uint16_t IDs[4] = {P_AMODE, P_ARATE, P_AOCT, P_AGATE};
+            static const uint16_t IDs[4] = {P_AMODE, P_ROOT, P_SCALE, P_TRANS};
             for (int i = 0; i < 4; i++) lv_knob_param(&k[i], KK_TRACK, IDs[i]);
         } else if (lv_sub == 1) {
-            static const uint16_t IDs[4] = {P_ASWING, P_APROB, P_AHOLD, P_AWEIRD};
+            static const uint16_t IDs[4] = {P_ASWING, P_APROB, P_AWEIRD, P_QUANT};
             for (int i = 0; i < 4; i++) lv_knob_param(&k[i], KK_TRACK, IDs[i]);
         } else if (lv_sub == 2) {
-            static const uint16_t IDs[4] = {P_ROOT, P_SCALE, P_QUANT, P_TRANS};
+            static const uint16_t IDs[4] = {P_ARATE, P_AOCT, P_AGATE, P_AHOLD};
             for (int i = 0; i < 4; i++) lv_knob_param(&k[i], KK_TRACK, IDs[i]);
         } else {
             static const uint16_t IDs[4] = {P_CHRD, P_VOIC, P_CMOOD, P_CCMPX};
@@ -1042,6 +1054,10 @@ static void lv_knob_set_value(int i, int v)
     case KK_MRESO:
         lv_mres = (int16_t)lv_clamp(v, 0, 127);
         break;
+    case KK_LFO_TRK: {
+        int self = (int)(TSEL - trk);
+        lfo_trk[self] = (uint8_t)(((v % NTRK) + NTRK) % NTRK);
+        break; }
     case KK_CLICK: click_mode = (uint8_t)lv_clamp(v, 0, 2); break;
     case KK_COUNTIN: cin_bars = (uint8_t)lv_clamp(v, 0, 2); break;
     case KK_STEP_NOTE: {
@@ -1121,6 +1137,7 @@ static void lv_knob_turn(int i, int steps)
     case KK_MASTER: nv = q->val + steps * 2; break;
     case KK_MFILTER: nv = q->val + steps * (lv_shift ? 1 : 4); break;
     case KK_MRESO: nv = q->val + steps * (lv_shift ? 1 : 4); break;
+    case KK_LFO_TRK: nv = ((q->val + steps) % NTRK + NTRK) % NTRK; break;
     case KK_CLICK: nv = (q->val + (steps > 0 ? 1 : -1) + 3) % 3; break;
     case KK_COUNTIN: nv = (q->val + (steps > 0 ? 1 : -1) + 3) % 3; break;
     case KK_STEP_NOTE: nv = q->val + steps; break;
@@ -1153,6 +1170,7 @@ static void lv_knob_reset(int i)
     else if (q->kind == KK_MASTER) lv_knob_set_value(i, 100);
     else if (q->kind == KK_MFILTER) lv_knob_set_value(i, 0);
     else if (q->kind == KK_MRESO) lv_knob_set_value(i, 0);
+    else if (q->kind == KK_LFO_TRK) lv_knob_set_value(i, (int)(TSEL - trk));
     else if (q->kind == KK_CLICK || q->kind == KK_COUNTIN) lv_knob_set_value(i, 0);
     else if (q->kind == KK_STEP_NOTE) lv_knob_set_value(i, 60);
     else if (q->kind == KK_STEP_VEL) lv_knob_set_value(i, 96);
@@ -1711,7 +1729,7 @@ static void lv_draw_env_graph(void)
     float tr = (float)lv_clamp(p[r], 0, 127) / 127.0f;
     float tot = ta + td + 0.35f + tr + 0.01f, k = w / tot;
     float xa = x0 + ta * k, xd = xa + td * k, xs = xd + 0.35f * k, xr = xs + tr * k;
-    uint32_t col = LV_KEY_RGB[1];
+    uint32_t col = lv_eng_col(lv_eng_of((int)song.sel));
     vg_round(VX0, VY0, VW0, VH0, 8, UCELL);
     vg_text(lv_sub == 0 ? "AMP ENVELOPE" : "FILTER ENVELOPE", VX0 + 12, VY0 + 8, VG_SMALL, UDIM, VG_LEFT);
     vg_line(x0, y0, x0 + w, y0, 1.2f, USEP);
@@ -1728,6 +1746,15 @@ static void lv_draw_lfo_graph(void)
     uint32_t col = LV_KEY_RGB[2];
     vg_round(VX0, VY0, VW0, VH0, 8, UCELL);
     vg_text("LFO WAVE", VX0 + 12, VY0 + 8, VG_SMALL, UDIM, VG_LEFT);
+    {
+        int self = (int)(TSEL - trk);
+        int dst = (int)(lfo_trk[self] % NTRK);
+        char rb[24];
+        rb[0] = 'T'; rb[1] = (char)('1' + self);
+        rb[2] = ' '; rb[3] = '-'; rb[4] = '>'; rb[5] = ' ';
+        rb[6] = 'T'; rb[7] = (char)('1' + dst); rb[8] = 0;
+        vg_text(rb, VX0 + VW0 - 12, VY0 + 8, VG_SMALL, dst == self ? UDIM : UACC, VG_RIGHT);
+    }
     int wave = TSEL->p[P_LWAVE];
     float ph = (float)(TSEL->p[P_LPHASE] & 127) / 127.0f;
     int xa = VX0 + 12, xb = VX0 + VW0 - 12;
@@ -3018,32 +3045,76 @@ static void lv_draw_scope(int x, int y, int w, int h, uint32_t ecol)
     vg_text("SCOPE", x + 7, y + 6, VG_SMALL, vg_mix(UTROUGH, ecol, 0.5f), VG_LEFT);
 }
 
-/* ARP > SCALE: piano-roll preview — 16 time steps across, pitch up/down, root/scale/voicing visible */
-static void lv_draw_arp_scale_page(void)
+/* ARP > PATTERN: mode-linked piano-roll preview — 16 steps across, 25 semitones up, root/scale/transpose visible.
+ * Scrolling the Mode knob (or lane masks) reshapes the notes shown here, matching arp_pick()/arp_fire(). */
+static uint32_t lv_arp_prev_hash(uint32_t x)
 {
+    x ^= x >> 16; x *= 0x7FEB352Du;
+    x ^= x >> 15; x *= 0x846CA68Bu;
+    x ^= x >> 16;
+    return x;
+}
+static int lv_arp_prev_pick(int mode, int ti, uint32_t i, uint32_t len)
+{
+    if (!len) return 0;
+    uint32_t cyc = len > 1u ? 2u * len - 2u : 1u, k = i % cyc;
+    switch (mode) {
+    case 2: return (int)(len - 1u - i % len);                         /* DOWN */
+    case 3: return (int)(k < len ? k : cyc - k);                      /* UP / DOWN */
+    case 4: {                                                         /* STAGGER UP */
+        uint32_t step = i % (len > 1u ? 2u * len - 2u : 1u), base = step / 2u;
+        if (step & 1u) return (int)((base + 2u < len) ? base + 2u : base);
+        return (int)(base < len ? base : 0u);
+    }
+    case 5: {                                                         /* STAGGER DOWN */
+        uint32_t step = i % (len > 1u ? 2u * len - 2u : 1u), base = step / 2u;
+        uint32_t rev = len > 0u ? len - 1u - base : 0u;
+        if (step & 1u) return (int)(rev >= 2u ? rev - 2u : rev);
+        return (int)(rev < len ? rev : 0u);
+    }
+    case 6:                                                           /* RANDOM (stable preview) */
+        return (int)(lv_arp_prev_hash(0x9E37u + (uint32_t)ti * 733u + i * 37u) % len);
+    case 7: {                                                         /* RANDOM PATTERN */
+        int rp = (ti >= 0 && ti < NTRK) ? (int)arp_rnd_pat[ti][i % 16u] : 0;
+        if (!rp && TSEL->arp_mode_seen != 7u)
+            rp = (int)(lv_arp_prev_hash(0x51u + (uint32_t)ti * 97u + (i & 15u)) & 0xFFu);
+        return (int)((uint32_t)rp % len);
+    }
+    case 8: return (int)(((i / 3u) + (i % 3u)) % len);                /* BACH */
+    case 10:                                                          /* CONVERGE */
+    case 11: {                                                        /* DIVERGE */
+        uint32_t kk = i % len;
+        if (mode == 11) kk = len - 1u - kk;
+        return (int)((kk & 1u) ? len - 1u - kk / 2u : kk / 2u);
+    }
+    default: return (int)(i % len);                                   /* UP / PATTERN */
+    }
+}
+static void lv_draw_arp_pattern_page(void)
+{
+    static const int8_t lane_off[7] = {3, 2, 1, 0, -1, -2, -3};       /* +3 +2 +1 Rt -1 -2 -3 */
     const int16_t *p = TSEL->p;
     uint32_t col = lv_page_col();
     int root = lv_clamp(p[P_ROOT], 0, 11);
     int sc = lv_clamp(p[P_SCALE], 0, (int)(sizeof N_SCALE / sizeof N_SCALE[0]) - 1);
     int qn = lv_clamp(p[P_QUANT], 0, (int)(sizeof N_QUANT / sizeof N_QUANT[0]) - 1);
     int tr = lv_clamp(p[P_TRANS], -24, 24);
-    int chrd = lv_clamp(p[P_CHRD], 0, (int)(sizeof N_CHRD / sizeof N_CHRD[0]) - 1);
-    int voic = lv_clamp(p[P_VOIC], 0, (int)(sizeof N_VOIC / sizeof N_VOIC[0]) - 1);
+    int mode = lv_clamp(p[P_AMODE], 0, (int)(sizeof N_AMODE / sizeof N_AMODE[0]) - 1);
+    int eff_root = ((root + tr) % 12 + 12) % 12;
+    int ti = (int)(TSEL - trk);
     uint16_t mask = SCALE_MASK[sc];
     vg_round(VX0, VY0, VW0, VH0, 8, UCELL);
-    vg_text("KEY / SCALE", VX0 + 10, VY0 + 6, VG_SMALL, UDIM, VG_LEFT);
+    vg_text("ARP PATTERN", VX0 + 10, VY0 + 6, VG_SMALL, UDIM, VG_LEFT);
     char b[48]; b[0] = 0;
     lv_str_cat(b, sizeof b, "QNT "); lv_str_cat(b, sizeof b, N_QUANT[qn]);
-    lv_str_cat(b, sizeof b, " · TRN ");
+    lv_str_cat(b, sizeof b, " · TR ");
     if (tr > 0) lv_str_cat(b, sizeof b, "+");
     { char t[8]; vg_itoa(tr, t); lv_str_cat(b, sizeof b, t); }
     vg_text(b, VX0 + VW0 - 10, VY0 + 7, VG_SMALL, UDIM, VG_RIGHT);
-    b[0] = 0; lv_str_cat(b, sizeof b, N_NOTE[root]); lv_str_cat(b, sizeof b, " "); lv_str_cat(b, sizeof b, N_SCALE[sc]);
-    vg_text(b, VX0 + 10, VY0 + 20, VG_BIG, col, VG_LEFT);
-    b[0] = 0;
-    lv_str_cat(b, sizeof b, "CHRD "); lv_str_cat(b, sizeof b, N_CHRD[chrd]);
-    lv_str_cat(b, sizeof b, " · VOIC "); lv_str_cat(b, sizeof b, N_VOIC[voic]);
-    vg_text(b, VX0 + VW0 - 10, VY0 + 27, VG_SMALL, UMUTED, VG_RIGHT);
+    vg_text(N_AMODE_FULL[mode], VX0 + 10, VY0 + 20, VG_BIG, mode ? col : UMUTED, VG_LEFT);
+    b[0] = 0; lv_str_cat(b, sizeof b, N_NOTE[eff_root]); lv_str_cat(b, sizeof b, " ");
+    lv_str_cat(b, sizeof b, N_SCALE[sc]);
+    vg_text(b, VX0 + VW0 - 10, VY0 + 25, VG_MED, UFG, VG_RIGHT);
     int px = VX0 + 10, py = VY0 + 46, pw = VW0 - 20, ph = 132;
     vg_round(px, py, pw, ph, 6, UTROUGH);
     int kbw = 24;
@@ -3055,7 +3126,7 @@ static void lv_draw_arp_scale_page(void)
         int y1 = py + ph - ((r + 1) * ph) / rows;
         int y2 = py + ph - (r * ph) / rows;
         int rh = y2 - y1; if (rh < 1) rh = 1;
-        int sem = (48 + root + r) % 12;
+        int sem = (48 + eff_root + r) % 12;
         int black = (sem == 1 || sem == 3 || sem == 6 || sem == 8 || sem == 10);
         int in_scale = (mask >> (r % 12)) & 1;
         int is_root = (r % 12) == 0;
@@ -3075,26 +3146,53 @@ static void lv_draw_arp_scale_page(void)
         int y = py + ph - (r * ph) / rows;
         if (y >= py && y <= py + ph) vg_rect(px + 1, y, pw - 2, 1, vg_mix(UTROUGH, UYELLOW, 0.35f));
     }
-    int notes[32], nn = 0;
-    for (int r = 0; r < rows && nn < 32; r++)
+    int notes[64], nn = 0;
+    for (int r = 0; r < rows && nn < 64; r++)
         if ((mask >> (r % 12)) & 1) notes[nn++] = r;
     if (!nn) notes[nn++] = 0;
-    int cur = (song.playing && TSEL->p[P_AMODE]) ? (int)(TSEL->arp_pstep & 15) : -1;
-    for (int c = 0; c < 16; c++) {
-        if (c == cur) {
-            int yc1 = py + 1, yc2 = py + ph - 1;
-            vg_rect(gx + c * colw + 1, yc1, colw - 1, yc2 - yc1, vg_mix(UTROUGH, UYELLOW, 0.18f));
+    int cur = (song.playing && mode) ? (int)(TSEL->arp_pstep & 15) : -1;
+    if (cur >= 0) {
+        int yc1 = py + 1, yc2 = py + ph - 1;
+        vg_rect(gx + cur * colw + 1, yc1, colw - 1, yc2 - yc1, vg_mix(UTROUGH, UYELLOW, 0.18f));
+    }
+    if (mode) {
+        int active = 0, brown = 0;
+        for (int c = 0; c < 16; c++) {
+            uint8_t lm = (uint8_t)(TSEL->arp_pat[c] & 0x7Fu);
+            if (!lm) continue;
+            uint32_t i = (uint32_t)active++;
+            int j;
+            if (mode == 9) {                                          /* BROWNIAN */
+                if (!i) brown = 0;
+                else if (brown >= nn) brown = nn - 1;
+                else if (nn > 1) {
+                    int mv = (int)(lv_arp_prev_hash(0xB0B0u + (uint32_t)ti * 131u + i * 53u) % 3u) - 1;
+                    int nw = brown + mv;
+                    if (nw < 0) nw = 0;
+                    if (nw >= nn) nw = nn - 1;
+                    brown = nw;
+                }
+                j = brown;
+            } else j = lv_arp_prev_pick(mode, ti, i, (uint32_t)nn);
+            uint32_t seen = 0;
+            for (int lane = 0; lane < 7; lane++) {
+                if (!(lm & (1u << lane))) continue;
+                int idx = (j + lane_off[lane]) % nn;
+                if (idx < 0) idx += nn;
+                int row = notes[idx];
+                if (seen & (1u << row)) continue;
+                seen |= (1u << row);
+                int y1 = py + ph - ((row + 1) * ph) / rows;
+                int y2 = py + ph - (row * ph) / rows;
+                int bh = y2 - y1 - 1; if (bh < 2) bh = 2;
+                int x = gx + c * colw + 2;
+                int bw = colw - 3; if (bw < 4) bw = 4;
+                if (c == cur) vg_round(x - 1, y1 - 1, bw + 2, bh + 2, 2, 0xFFFFFF);
+                vg_round(x, y1, bw, bh, 1, LV_ARP_LANE_RGB[lane]);
+            }
         }
-        int r = notes[c % nn];
-        int y1 = py + ph - ((r + 1) * ph) / rows;
-        int y2 = py + ph - (r * ph) / rows;
-        int bh = y2 - y1 - 1; if (bh < 2) bh = 2;
-        int x = gx + c * colw + 2;
-        int bw = colw - 3; if (bw < 4) bw = 4;
-        int is_root = (r % 12) == 0;
-        uint32_t nc = is_root ? UYELLOW : col;
-        if (c == cur) vg_round(x - 1, y1, bw + 2, bh + 1, 2, 0xFFFFFF);
-        vg_round(x, y1 + 1, bw, bh, 1, nc);
+    } else {
+        vg_text("ARP OFF", gx + gw / 2, py + ph / 2 - 10, VG_MED, UMUTED, VG_CENTER);
     }
     vg_frame(px, py, pw, ph, 1, USEP);
     if (cur >= 0) {
@@ -3102,10 +3200,12 @@ static void lv_draw_arp_scale_page(void)
         vg_rect(x, py + 2, 1, ph - 4, 0xFFFFFF);
     }
     b[0] = 0;
-    lv_str_cat(b, sizeof b, "ROOT "); lv_str_cat(b, sizeof b, N_NOTE[root]);
-    lv_str_cat(b, sizeof b, " · 2 OCT · 16 STEPS · UP PREVIEW");
+    lv_str_cat(b, sizeof b, "ROOT "); lv_str_cat(b, sizeof b, N_NOTE[eff_root]);
+    lv_str_cat(b, sizeof b, " "); lv_str_cat(b, sizeof b, N_SCALE[sc]);
+    lv_str_cat(b, sizeof b, " · 2 OCT · 16 STEPS");
     vg_text(b, VX0 + 10, VY0 + 184, VG_SMALL, UDIM, VG_LEFT);
-    vg_text("K1 ROOT · K2 SCALE · K3 QUANT · K4 TRANS", VX0 + 10, VY0 + 198, VG_SMALL, UMUTED, VG_LEFT);
+    vg_text("MODE-LINKED", VX0 + VW0 - 10, VY0 + 184, VG_SMALL, mode ? col : UMUTED, VG_RIGHT);
+    vg_text("K1 MODE · K2 ROOT · K3 SCALE · K4 TRANSPOSE", VX0 + 10, VY0 + 198, VG_SMALL, UMUTED, VG_LEFT);
 }
 
 static void lv_draw_master_filter(void)
@@ -3285,11 +3385,10 @@ static void lv_draw_visual(void)
         else lv_draw_meters(k, col);
         break;
     case PG_ARP:
-        if (lv_sub == 0) lv_draw_arp_lanes();
+        if (lv_sub == 0) lv_draw_arp_pattern_page();
         else if (lv_sub == 1) lv_draw_meters(k, col);
-        else if (lv_sub == 2) {
-            lv_draw_arp_scale_page();
-        } else {
+        else if (lv_sub == 2) lv_draw_arp_lanes();
+        else {
             lv_draw_chord_page();
         }
         break;
@@ -3658,7 +3757,7 @@ static void lv_focus_register(void)
                     }
             }
         }
-        if (lv_page == PG_ARP && lv_sub == 0) {
+        if (lv_page == PG_ARP && lv_sub == 2) {
             for (int lane = 0; lane < 7; lane++)
                 for (int c = 0; c < 16; c++) {
                     int x, y, w, h; lv_arp_cell_rect(lane, c, &x, &y, &w, &h);
@@ -3755,6 +3854,178 @@ static void lv_focus_press(int id)
     }
 }
 
+/* ---- v2.0 boot splash: 2 s neon woven patch-cable grid (Loom Android v3.x look, loose organic cables) ---- */
+#define LV_SPLASH_MS 2000u
+static uint32_t lv_splash_hash(uint32_t x)
+{
+    x ^= x >> 16; x *= 0x7FEB352Du;
+    x ^= x >> 15; x *= 0x846CA68Bu;
+    x ^= x >> 16;
+    return x;
+}
+static uint32_t lv_splash_grad(int k, int n, const uint32_t *pal)
+{
+    float fm = (((float)k + 0.5f) / (float)n) * 6.0f;
+    int i0 = (int)fm;
+    if (i0 > 5) i0 = 5;
+    return vg_mix(pal[i0], pal[i0 + 1], fm - (float)i0);
+}
+static void lv_splash_plug(float x, float y, int dir, uint32_t col)
+{
+    vg_circle(x, y, 8.0f, vg_mix(0x030306, col, 0.22f));
+    if (dir < 2) {
+        int sgn = dir == 0 ? -1 : 1;
+        int bx = (int)x - 4, by = sgn > 0 ? (int)y + 3 : (int)y - 15;
+        vg_round(bx, by, 8, 12, 2, 0x1B1A24);
+        vg_rect(bx + 1, by + 1, 6, 2, 0x343242);
+        int ty = sgn > 0 ? by + 12 : by - 5;
+        vg_rect((int)x - 2, ty, 4, 5, 0xC9C7D8);
+        vg_rect((int)x - 1, ty + 1, 1, 3, 0xFFFFFF);
+        int cy = sgn > 0 ? (int)y - 2 : (int)y - 4;
+        vg_round((int)x - 5, cy, 10, 6, 2, col);
+        vg_rect((int)x - 3, cy + 1, 6, 1, vg_mix(col, 0xFFFFFF, 0.5f));
+    } else {
+        int sgn = dir == 2 ? -1 : 1;
+        int bx = sgn > 0 ? (int)x + 3 : (int)x - 15, by = (int)y - 4;
+        vg_round(bx, by, 12, 8, 2, 0x1B1A24);
+        vg_rect(bx + 1, by + 1, 2, 6, 0x343242);
+        int tx = sgn > 0 ? bx + 12 : bx - 5;
+        vg_rect(tx, (int)y - 2, 5, 4, 0xC9C7D8);
+        vg_rect(tx + 1, (int)y - 1, 3, 1, 0xFFFFFF);
+        int cx = sgn > 0 ? (int)x - 2 : (int)x - 4;
+        vg_round(cx, (int)y - 5, 6, 10, 2, col);
+        vg_rect(cx + 1, (int)y - 3, 1, 6, vg_mix(col, 0xFFFFFF, 0.5f));
+    }
+}
+static float lv_splash_vx(int c, float y, float vx[6][17], float y0, float y1)
+{
+    float t = (y - y0) / (y1 - y0);
+    if (t < 0.0f) t = 0.0f; else if (t > 1.0f) t = 1.0f;
+    float f = t * 16.0f; int k = (int)f;
+    if (k > 15) k = 15;
+    return vx[c][k] + (vx[c][k + 1] - vx[c][k]) * (f - (float)k);
+}
+static float lv_splash_hy(int j, float x, float hy[4][21], float x0, float x1)
+{
+    float t = (x - x0) / (x1 - x0);
+    if (t < 0.0f) t = 0.0f; else if (t > 1.0f) t = 1.0f;
+    float f = t * 20.0f; int k = (int)f;
+    if (k > 19) k = 19;
+    return hy[j][k] + (hy[j][k + 1] - hy[j][k]) * (f - (float)k);
+}
+static void lv_draw_splash(void)
+{
+    static const float CX[6] = {160.0f, 192.0f, 224.0f, 256.0f, 288.0f, 320.0f};
+    static const float CY[4] = {86.0f, 113.0f, 140.0f, 167.0f};
+    static const uint32_t VPAL[6] = {0x00E5FF, 0x39FF88, 0xFFE600, 0xFF7A00, 0xFF2A55, 0xD946FF};
+    static const uint32_t PAL[7] = {0xFF2A55, 0xFF7A00, 0xFFE600, 0x39FF88, 0x00E5FF, 0x4D7CFF, 0xD946FF};
+    float vx[6][17], vy[6][17], hx[4][21], hy[4][21];
+    const float vy0 = 54.0f, vy1 = 194.0f, hx0 = 124.0f, hx1 = 356.0f;
+    vg_clear(0x030306);
+    /* dark circular halo with subtle rim, echoes the Loom Android splash */
+    vg_circle(240.0f, 124.0f, 148.0f, vg_mix(0x030306, 0x2B2350, 0.30f));
+    vg_circle(240.0f, 124.0f, 146.0f, 0x1E1836);
+    vg_circle(240.0f, 124.0f, 143.0f, 0x0C0B1A);
+    vg_circle(240.0f, 124.0f, 130.0f, 0x0B0A17);
+    vg_circle(240.0f, 124.0f, 116.0f, 0x0D0B1D);
+    vg_circle(240.0f, 124.0f, 100.0f, 0x0F0C22);
+    vg_circle(240.0f, 124.0f, 82.0f, 0x110E27);
+    for (int i = 0; i < 52; i++) {
+        uint32_t h = lv_splash_hash((uint32_t)i * 2654435761u + 17u);
+        int sx = 240 + (int)(h % 277u) - 138;
+        int sy = 124 + (int)((h >> 11) % 277u) - 138;
+        int dx = sx - 240, dy = sy - 124;
+        if (dx * dx + dy * dy > 134 * 134) continue;
+        uint32_t sc = (i % 5 == 0) ? 0x8F8AC8 : (i % 3 == 0 ? 0x5B568A : 0x3A365C);
+        int sz = (i % 9 == 0) ? 2 : 1;
+        vg_rect(sx, sy, sz, sz, sc);
+    }
+    /* cable paths: gently wobbling, flared ends — loose patch cables laid out in a woven grid */
+    for (int c = 0; c < 6; c++) {
+        float dir = (c & 1) ? 1.0f : -1.0f;
+        for (int k = 0; k < 17; k++) {
+            float t = (float)k / 16.0f, u = 2.0f * t - 1.0f;
+            float env = 0.55f + 0.45f * vd_sin(t * 0.5f);
+            float wob = 4.6f * vd_sin(t * (1.10f + 0.07f * (float)(c % 3)) + 0.19f * (float)c) * env;
+            vx[c][k] = CX[c] + wob + dir * (7.0f * u * u + 3.0f * u);
+            vy[c][k] = vy0 + (vy1 - vy0) * t;
+        }
+    }
+    for (int j = 0; j < 4; j++) {
+        float dir = (j & 1) ? 1.0f : -1.0f;
+        for (int k = 0; k < 21; k++) {
+            float t = (float)k / 20.0f, u = 2.0f * t - 1.0f;
+            float env = 0.55f + 0.45f * vd_sin(t * 0.5f);
+            float wob = 4.1f * vd_sin(t * (1.00f + 0.12f * (float)(j & 1)) + 0.27f * (float)j + 0.11f) * env;
+            hy[j][k] = CY[j] + wob + dir * (5.0f * u * u + 2.0f * u);
+            hx[j][k] = hx0 + (hx1 - hx0) * t;
+        }
+    }
+    /* vertical warp cables (solid neon colours): glow, body, highlight passes keep them smooth */
+    for (int c = 0; c < 6; c++) {
+        uint32_t glow = vg_mix(0x030306, VPAL[c], 0.19f);
+        uint32_t hi = vg_mix(VPAL[c], 0xFFFFFF, 0.58f);
+        for (int k = 0; k < 16; k++)
+            vg_line(vx[c][k], vy[c][k], vx[c][k + 1], vy[c][k + 1], 12.2f, glow);
+        for (int k = 0; k < 16; k++)
+            vg_line(vx[c][k], vy[c][k], vx[c][k + 1], vy[c][k + 1], 5.2f, VPAL[c]);
+        for (int k = 0; k < 16; k++)
+            vg_line(vx[c][k], vy[c][k] - 0.7f, vx[c][k + 1], vy[c][k + 1] - 0.7f, 1.55f, hi);
+    }
+    /* horizontal weft cables (rainbow gradient) */
+    for (int j = 0; j < 4; j++) {
+        for (int k = 0; k < 20; k++) {
+            uint32_t col = lv_splash_grad(k, 20, PAL);
+            vg_line(hx[j][k], hy[j][k], hx[j][k + 1], hy[j][k + 1], 12.2f, vg_mix(0x030306, col, 0.19f));
+        }
+        for (int k = 0; k < 20; k++) {
+            uint32_t col = lv_splash_grad(k, 20, PAL);
+            vg_line(hx[j][k], hy[j][k], hx[j][k + 1], hy[j][k + 1], 5.2f, col);
+        }
+        for (int k = 0; k < 20; k++) {
+            uint32_t col = lv_splash_grad(k, 20, PAL);
+            vg_line(hx[j][k], hy[j][k] - 0.7f, hx[j][k + 1], hy[j][k + 1] - 0.7f, 1.55f, vg_mix(col, 0xFFFFFF, 0.58f));
+        }
+    }
+    /* woven over/under: vertical passes back over horizontal at alternating crossings */
+    for (int c = 0; c < 6; c++) {
+        for (int j = 0; j < 4; j++) {
+            if (((c + j) & 1) == 0) continue;
+            float y = CY[j];
+            for (int it = 0; it < 5; it++) {
+                float x = lv_splash_vx(c, y, vx, vy0, vy1);
+                y = lv_splash_hy(j, x, hy, hx0, hx1);
+            }
+            float bx[6], by[6];
+            for (int s = 0; s < 6; s++) {
+                by[s] = y - 13.0f + (26.0f * (float)s) / 5.0f;
+                bx[s] = lv_splash_vx(c, by[s], vx, vy0, vy1);
+            }
+            for (int s = 0; s < 5; s++)
+                vg_line(bx[s], by[s], bx[s + 1], by[s + 1], 11.5f, 0x05050A);
+            for (int s = 0; s < 5; s++)
+                vg_line(bx[s], by[s], bx[s + 1], by[s + 1], 9.2f, vg_mix(0x05050A, VPAL[c], 0.22f));
+            for (int s = 0; s < 5; s++)
+                vg_line(bx[s], by[s], bx[s + 1], by[s + 1], 5.2f, VPAL[c]);
+            for (int s = 0; s < 5; s++)
+                vg_line(bx[s], by[s] - 0.7f, bx[s + 1], by[s + 1] - 0.7f, 1.55f, vg_mix(VPAL[c], 0xFFFFFF, 0.58f));
+        }
+    }
+    /* patch plugs on all free cable ends */
+    for (int c = 0; c < 6; c++) {
+        lv_splash_plug(vx[c][0], vy[c][0], 0, VPAL[c]);
+        lv_splash_plug(vx[c][16], vy[c][16], 1, VPAL[c]);
+    }
+    for (int j = 0; j < 4; j++) {
+        lv_splash_plug(hx[j][0], hy[j][0], 2, PAL[0]);
+        lv_splash_plug(hx[j][20], hy[j][20], 3, PAL[6]);
+    }
+    /* branding */
+    vg_text("L O O M V I B E", 240, 222, VG_BIG, UFG, VG_CENTER);
+    vg_text("G R O O V E B O X", 240, 248, VG_MED, UDIM, VG_CENTER);
+    vg_text("v2.0  ·  VIBE FM", 240, 274, VG_SMALL, UDIM, VG_CENTER);
+}
+
 void vibe_on_draw(uint16_t *fb)
 {
     lv_rec_ui_poll();
@@ -3766,6 +4037,12 @@ void vibe_on_draw(uint16_t *fb)
     lv_lp_poll();
     vg_begin(fb);
     lv_draw_bg();
+    if (fm1_ms < LV_SPLASH_MS) {
+        lv_draw_splash();
+        vf_begin();
+        vf_end(UACC);
+        return;
+    }
     if (lv_help) {
         vg_controls("LOOMVIBE", LV_HELP, (int)(sizeof LV_HELP / sizeof LV_HELP[0] / 2));
         for (int i = 0; i < 6; i++) {
@@ -4384,7 +4661,7 @@ static void lv_touch_down(int x, int y)
         }
         return;
     }
-    if (lv_page == PG_ARP && lv_sub == 0) {
+    if (lv_page == PG_ARP && lv_sub == 2) {
         int lane, step;
         if (lv_arp_cell_hit(x, y, &lane, &step)) { lv_arp_toggle(lane, step); return; }
     }

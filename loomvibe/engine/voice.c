@@ -644,6 +644,21 @@ static __attribute__((noinline)) void spread_sum(int32_t *out)
         out[i] += spread_buf[i];
 }
 
+/* LFO 2.0: the modulation for target track `t` is the sum of the LFO sources of all active tracks whose
+ * lfo_trk[] points at it; with the default self-routing it is exactly t's own lfo (bit-identical). */
+static int32_t track_lfo_effective(const track_t *t)
+{
+    uint32_t ti = (uint32_t)(t - trk);
+    int32_t sum = 0;
+    for (uint32_t s = 0; s < NTRK; s++) {
+        if ((uint32_t)(lfo_trk[s] % NTRK) != ti) continue;
+        const track_t *st = &trk[s];
+        if (st->bypass) continue;
+        sum += mulq15(st->lfo_val, st->lfo_fade);
+    }
+    return clamp(sum, -32768, 32767);
+}
+
 /* render one block of a part into out (cleared here); returns the voices rendered */
 /* Channel bend is live performance state, outside projects/presets. Q8 semitones. */
 static int32_t midi_bend_q8[NTRK], midi_bend_target[NTRK];
@@ -652,7 +667,7 @@ static uint32_t track_render(track_t *t, int32_t *out, uint32_t n)
     const engine_t *e = ENGINES[t->engine];
     const int16_t *p = t->p;
     uint32_t i;
-    int32_t lfo = mulq15(t->lfo_val, t->lfo_fade);
+    int32_t lfo = track_lfo_effective(t);
     /* TUNE in cents: whole 1/16 semitones in the pitch, the rest as a fine factor (no dead zone) */
     int32_t tune = song.g[G_TUNE] >= 0 ? song.g[G_TUNE] * 16 / 100 : -((-song.g[G_TUNE] * 16 + 99) / 100);
     int32_t tune_fine = (song.g[G_TUNE] * 16 - tune * 100) * 2367 / 16000;   /* rest, in 1/4096 (1 ct = 2.367) */
