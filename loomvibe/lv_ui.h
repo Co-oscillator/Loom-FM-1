@@ -1964,6 +1964,7 @@ static int lv_rec_ui_poll(void)
         lv_str_cat(b, sizeof b, t);
         lv_str_cat(b, sizeof b, " ");
         lv_fmt_seconds(b, sizeof b, lv_rec_last_samples());
+        if (lv_rec_last_normalized()) lv_str_cat(b, sizeof b, " · NORM");
         lv_toast(b);
     } else if (r == -1) lv_toast("REC TOO SHORT - DISCARDED");
     else if (r == -2) lv_toast("NO INPUT - ALLOW MIC / AUDIO INPUT");

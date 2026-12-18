@@ -539,6 +539,52 @@ static uint32_t lv_rec_count(void) { return lv_rec_n; }
 static uint32_t lv_rec_last_samples(void) { return lv_rec_last_n; }
 static uint8_t lv_rec_last_bank(void) { return lv_rec_last_bank_v; }
 static uint32_t lv_rec_level_get(void) { return lv_rec_level; }
+static uint8_t lv_rec_last_norm;
+static int lv_rec_last_normalized(void) { return lv_rec_last_norm != 0; }
+
+/* Peak-normalize the recorded IMA-ADPCM buffer in control flow (after STOP, before the slot is written and
+ * the waveform preview refreshes). Decode pass finds the decoded peak; encode pass rescales to ~-0.8 dBFS
+ * in place. Inputs peaking below -60 dBFS are left alone so silence / mic noise is not blown up. */
+#define LV_REC_NORM_PEAK 30000
+static int lv_rec_normalize(uint32_t n)
+{
+    if (!n) return 0;
+    int32_t dpred = 0, didx = 0, peak = 0;
+    for (uint32_t pos = 0; pos < n; pos++) {
+        uint32_t b = lv_rec_adpcm[pos >> 1];
+        uint32_t code = (pos & 1u) ? (b >> 4) : (b & 15u);
+        int32_t step = IMA_STEP[(uint32_t)didx <= 88u ? (uint32_t)didx : 88u], vd = step >> 3;
+        if (code & 4u) vd += step;
+        if (code & 2u) vd += step >> 1;
+        if (code & 1u) vd += step >> 2;
+        dpred = lv_clamp(dpred + ((code & 8u) ? -vd : vd), -32768, 32767);
+        didx = lv_clamp(didx + IMA_IDX[code & 7u], 0, 88);
+        int32_t a = dpred < 0 ? -dpred : dpred;
+        if (a > peak) peak = a;
+    }
+    if (peak < 32) return 0;
+    if (peak == LV_REC_NORM_PEAK) return 1;
+    dpred = 0; didx = 0;
+    int32_t epred = 0, eidx = 0;
+    for (uint32_t pos = 0; pos < n; pos++) {
+        uint32_t bi = pos >> 1;
+        uint32_t b = lv_rec_adpcm[bi];
+        uint32_t code = (pos & 1u) ? (b >> 4) : (b & 15u);
+        int32_t step = IMA_STEP[(uint32_t)didx <= 88u ? (uint32_t)didx : 88u], vd = step >> 3;
+        if (code & 4u) vd += step;
+        if (code & 2u) vd += step >> 1;
+        if (code & 1u) vd += step >> 2;
+        dpred = lv_clamp(dpred + ((code & 8u) ? -vd : vd), -32768, 32767);
+        didx = lv_clamp(didx + IMA_IDX[code & 7u], 0, 88);
+        int32_t scaled = (int32_t)(((int64_t)dpred * LV_REC_NORM_PEAK) / peak);
+        scaled = lv_clamp(scaled, -32768, 32767);
+        int ncode = lv_rec_ima_encode(scaled, &epred, &eidx);
+        uint8_t cur = lv_rec_adpcm[bi];
+        if (pos & 1u) lv_rec_adpcm[bi] = (uint8_t)((cur & 0x0Fu) | ((uint32_t)ncode << 4));
+        else lv_rec_adpcm[bi] = (uint8_t)((cur & 0xF0u) | (uint32_t)ncode);
+    }
+    return 1;
+}
 
 /* control flow: returns 0 nothing, slot+1 saved, -1 too short, -2 no input */
 static int lv_rec_poll(void)
@@ -558,6 +604,7 @@ static int lv_rec_poll(void)
     if (!input_ok) return -2;
     if (n < 512u) return -1;
     if (n > LV_REC_MAX_SAMPLES) n = LV_REC_MAX_SAMPLES;
+    lv_rec_last_norm = (uint8_t)lv_rec_normalize(n);
     lv_rec_last_n = n;
     lv_rec_last_bank_v = bank;
     uint8_t *slot = fm1_user_slot(k);
