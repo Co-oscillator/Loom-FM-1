@@ -79,16 +79,18 @@ void vibe_on_init(float sample_rate)
     vf_mode(VF_ON_HOLD);
     vf_clicks(1);
     lv_engine_boot();
+    lv_usr_load_all();
     lv_daw_init();
     lv_store_load(1);
+    lv_xy_sanitize();
     lv_daw_boot_sync();
     vibe_tempo_set((float)song.g[G_BPM]);
-    vibe_log("LoomVibe 1.6.1 (VIBE FM)");
+    vibe_log("LoomVibe 1.7 (VIBE FM)");
 }
 
 void vibe_on_audio(const float *in, float *out_l, float *out_r, int frames)
 {
-    (void)in;
+    lv_rec_audio_block(in, frames);
     if (!lv_rs_init) {
         lv_internal_frame(&lv_prev_l, &lv_prev_r);
         lv_internal_frame(&lv_next_l, &lv_next_r);

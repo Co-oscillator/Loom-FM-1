@@ -38,6 +38,10 @@
 #define MIX_BTN_W 30
 #define PAT_Y0 102
 #define PAT_RH 23
+#define XY_BTN_X 238
+#define XY_BTN_Y 1
+#define XY_BTN_W 50
+#define XY_BTN_H 16
 
 enum {
     PG_START = 0, PG_SOUND, PG_ENV, PG_LFO, PG_ARP, PG_FX, PG_SEQ,
@@ -56,10 +60,14 @@ static uint8_t lv_pad_kind[VIBE_PADS_MAX];
 static uint8_t lv_nav_open, lv_nav_auto;
 static uint32_t lv_nav_t;
 
-/* modals: track settings dropdown, LIVE FX pad mirror, LONG-PRESS state */
+/* modals: track settings dropdown, LIVE FX pad mirror, X/Y performance pad, LONG-PRESS state */
 static uint8_t lv_track_modal = 0;
 static uint8_t lv_perf_modal = 0, lv_perf_bank = 0;
 static uint8_t lv_perf_prev_page = PG_START, lv_perf_prev_sub = 0;
+static uint8_t lv_xy_modal = 0, lv_xy_learn = 0, lv_xy_drag = 0;
+static uint8_t lv_xy_x = 128, lv_xy_y = 128;
+static uint8_t lv_smp_rec_slot = 0;
+static uint8_t lv_rec_ui_track = 0;
 static uint8_t lv_lp_id = 0, lv_lp_fired = 0;
 static uint32_t lv_lp_t = 0;
 
@@ -102,6 +110,8 @@ static const char *const LV_HELP[] = {
     "SHIFT", "fine; +F3/F4 engine; F5 loads state; +REC clears",
     "KEYS", "play the selected track (OCT -/+ moves them)",
     "PADS", "chords 1-8, 9-16 strummed; SEQ: steps; MIX: mute/solo; LIVE FX: 4x4 pad mirror; SAMPLER: slices",
+    "X/Y PAD", "top X/Y button: full-screen pad; LEARN X/Y then turn any knob to bind that knob's parameter",
+    "SAMPLER REC", "SAMPLE track SOUND>SAMPLER: SLOT USR1-3, REC captures IN 1 mic (allow host input), STOP saves",
     "REC STOP PLAY", "transport and live recording",
     "HOME", "this overview (hold 1 s: firmware library)",
 };
@@ -239,6 +249,10 @@ static int lv_header_page_hit(int x, int y)
     return y >= 0 && y < 18 && x >= 68 && x < 68 + lv_header_page_w();
 }
 static int lv_pat_open_at(int x, int y) { return y >= 0 && y < 18 && x >= 300 && x < 358; }
+static int lv_xy_btn_hit(int x, int y)
+{
+    return x >= XY_BTN_X && x < XY_BTN_X + XY_BTN_W && y >= XY_BTN_Y && y < XY_BTN_Y + XY_BTN_H;
+}
 static void lv_pat_row_rect(int i, int *x, int *y, int *w, int *h)
 {
     int col = i < 7 ? 0 : 1, row = i < 7 ? i : i - 7;
@@ -395,6 +409,7 @@ static void lv_open_perf_modal(void)
         lv_perf_prev_page = lv_page; lv_perf_prev_sub = lv_sub;
     }
     lv_perf_modal = 1; lv_perf_bank = 0;
+    lv_xy_modal = 0; lv_xy_drag = 0;
     lv_page = PG_PERF; lv_sub = 0;
     lv_nav_open = 0; lv_nav_auto = 0; lv_track_modal = 0;
 }
@@ -411,6 +426,7 @@ static void lv_track_modal_open(int t)
     if (t >= NTRK) t = NTRK - 1;
     song.sel = (uint8_t)t;
     lv_track_modal = 1;
+    lv_xy_modal = 0; lv_xy_drag = 0;
     lv_nav_open = 0; lv_nav_auto = 0;
 }
 static void lv_track_modal_close(void) { lv_track_modal = 0; }
@@ -421,11 +437,13 @@ static void lv_set_page(uint8_t p, uint8_t sub)
     lv_nav_open = 0; lv_nav_auto = 0;
     lv_track_modal = 0;
     lv_perf_modal = 0;
+    lv_xy_modal = 0; lv_xy_drag = 0;
     if (p == PG_PAT) lv_pat_list_sel = lv_pat_sel;
 }
 static void lv_tab_press(int tab)
 {
     if (tab < 0 || tab >= 6) return;
+    lv_xy_modal = 0; lv_xy_drag = 0;
     uint8_t target = (uint8_t)(PG_SOUND + tab);
     if (lv_page == target && !lv_perf_modal) lv_sub = (uint8_t)((lv_sub + 1u) % (uint32_t)lv_sub_count());
     else lv_set_page(target, 0);
@@ -1054,6 +1072,353 @@ static void lv_knob_reset(int i)
     else if (q->kind == KK_SMP_SCRUB) lv_knob_set_value(i, 0);
 }
 
+/* ---- X/Y performance pad modal + knob-turn learn ---- */
+#define XY_PAD_X 12
+#define XY_PAD_Y 34
+#define XY_PAD_W 456
+#define XY_PAD_H 228
+static void lv_xy_pad_rect(int *x, int *y, int *w, int *h)
+{
+    *x = XY_PAD_X; *y = XY_PAD_Y; *w = XY_PAD_W; *h = XY_PAD_H;
+}
+static void lv_xy_close_rect(int *x, int *y, int *w, int *h)
+{
+    *x = 444; *y = 4; *w = 28; *h = 22;
+}
+static void lv_xy_learn_x_rect(int *x, int *y, int *w, int *h)
+{
+    *x = 12; *y = 286; *w = 126; *h = 26;
+}
+static void lv_xy_learn_y_rect(int *x, int *y, int *w, int *h)
+{
+    *x = 342; *y = 286; *w = 126; *h = 26;
+}
+static int lv_xy_valid(const lv_xy_bind_t *b)
+{
+    if (!b || b->kind <= LVXY_NONE || b->kind > LVXY_ARP_STRUM) return 0;
+    switch (b->kind) {
+    case LVXY_TRACK: return b->trk >= 0 && b->trk < NTRK && b->id >= 0 && b->id < P_COUNT &&
+                             track_desc(&trk[b->trk], (uint32_t)b->id) != 0;
+    case LVXY_GLOBAL: return b->id >= 0 && b->id < G_COUNT;
+    case LVXY_SC: return b->id >= 0 && b->id < 4;
+    case LVXY_MASTER: case LVXY_CLICK: case LVXY_COUNTIN: return 1;
+    case LVXY_MACRO_VAL: return b->id >= 0 && b->id < NMACROS;
+    case LVXY_PERF_K: return b->id >= 0 && b->id < 4;
+    case LVXY_SMP_SLICES: case LVXY_SMP_SCRUB: case LVXY_ARP_STRUM:
+        return b->trk >= 0 && b->trk < NTRK;
+    default: return 0;
+    }
+}
+static const param_desc_t *lv_xy_desc(const lv_xy_bind_t *b)
+{
+    if (!lv_xy_valid(b)) return 0;
+    switch (b->kind) {
+    case LVXY_TRACK: return track_desc(&trk[b->trk], (uint32_t)b->id);
+    case LVXY_GLOBAL: return &GP[b->id];
+    case LVXY_SC: return &SC_DESC[b->id];
+    default: return 0;
+    }
+}
+static int lv_xy_range(const lv_xy_bind_t *b, float *mn, float *mx)
+{
+    *mn = *mx = 0.0f;
+    if (!lv_xy_valid(b)) return 0;
+    const param_desc_t *d = lv_xy_desc(b);
+    if (d) { *mn = (float)d->min; *mx = (float)d->max; return 1; }
+    switch (b->kind) {
+    case LVXY_MASTER: *mn = 0.0f; *mx = 100.0f; break;
+    case LVXY_CLICK: case LVXY_COUNTIN: *mn = 0.0f; *mx = 2.0f; break;
+    case LVXY_MACRO_VAL: *mn = 0.0f; *mx = 127.0f; break;
+    case LVXY_PERF_K: *mn = b->id == 0 ? -100.0f : 0.0f; *mx = 100.0f; break;
+    case LVXY_SMP_SLICES: *mn = 1.0f; *mx = (float)SMP_UI_SLICES; break;
+    case LVXY_SMP_SCRUB: case LVXY_ARP_STRUM: *mn = 0.0f; *mx = 100.0f; break;
+    default: return 0;
+    }
+    return 1;
+}
+static float lv_xy_get(const lv_xy_bind_t *b)
+{
+    if (!lv_xy_valid(b)) return 0.0f;
+    switch (b->kind) {
+    case LVXY_TRACK: return (float)trk[b->trk].p[b->id];
+    case LVXY_GLOBAL: return (float)song.g[b->id];
+    case LVXY_SC: return (float)song.sc[b->id];
+    case LVXY_MASTER: return (float)((song.master_q12 * 100u + 2048u) / 4096u);
+    case LVXY_CLICK: return (float)click_mode;
+    case LVXY_COUNTIN: return (float)cin_bars;
+    case LVXY_MACRO_VAL: return (float)loom_macros[b->id % NMACROS].val;
+    case LVXY_PERF_K: return (float)lv_perf_k_get((int)b->id);
+    case LVXY_SMP_SLICES: return (float)smp_ui[b->trk].nsl;
+    case LVXY_SMP_SCRUB: return (float)smp_ui[b->trk].scrub;
+    case LVXY_ARP_STRUM: return (float)trk[b->trk].arp_strum;
+    default: return 0.0f;
+    }
+}
+static void lv_xy_set(const lv_xy_bind_t *b, float v)
+{
+    if (!lv_xy_valid(b)) return;
+    const param_desc_t *d = lv_xy_desc(b);
+    if (d) {
+        int nv = lv_clamp(lv_round(v), d->min, d->max);
+        if (b->kind == LVXY_TRACK) {
+            trk[b->trk].p[b->id] = (int16_t)nv;
+            if (b->id == P_E7 && trk[b->trk].eng_req == ENGI_FM6) fm6_poll();
+        } else if (b->kind == LVXY_GLOBAL) {
+            song.g[b->id] = (int16_t)nv;
+            if (b->id == G_BPM) {
+                vibe_tempo_set((float)nv);
+                if (vibe_transport()->has) vibe_transport_ask_tempo((float)nv);
+            }
+        } else {
+            song.sc[b->id] = (int16_t)nv;
+        }
+        return;
+    }
+    switch (b->kind) {
+    case LVXY_MASTER: {
+        int nv = lv_clamp(lv_round(v), 0, 100);
+        song.master_q12 = (uint32_t)((nv * 4096 + 50) / 100);
+        break; }
+    case LVXY_CLICK: click_mode = (uint8_t)lv_clamp(lv_round(v), 0, 2); break;
+    case LVXY_COUNTIN: cin_bars = (uint8_t)lv_clamp(lv_round(v), 0, 2); break;
+    case LVXY_MACRO_VAL:
+        loom_macros[b->id % NMACROS].val = (uint8_t)lv_clamp(lv_round(v), 0, 127); break;
+    case LVXY_PERF_K: lv_perf_k_set((int)b->id, lv_round(v)); break;
+    case LVXY_SMP_SLICES: lv_smp_set_slices(lv_round(v)); break;
+    case LVXY_SMP_SCRUB: {
+        smp_ui_t *u = &smp_ui[b->trk];
+        u->scrub = (uint8_t)lv_clamp(lv_round(v), 0, 100);
+        u->scrub_hold = 70;
+        break; }
+    case LVXY_ARP_STRUM: trk[b->trk].arp_strum = (uint8_t)lv_clamp(lv_round(v), 0, 100); break;
+    default: break;
+    }
+}
+static void lv_xy_bind_name(const lv_xy_bind_t *b, char *out, int max)
+{
+    if (!out || max <= 0) return;
+    out[0] = 0;
+    if (!lv_xy_valid(b)) { lv_str_cat(out, max, "UNASSIGNED"); return; }
+    const param_desc_t *d = lv_xy_desc(b);
+    switch (b->kind) {
+    case LVXY_TRACK:
+        out[0] = 'T'; out[1] = (char)('1' + b->trk); out[2] = ' '; out[3] = 0;
+        lv_str_cat(out, max, d && d->label ? d->label : "PARAM");
+        break;
+    case LVXY_GLOBAL:
+        lv_str_cat(out, max, "G:");
+        lv_str_cat(out, max, d && d->label ? d->label : "PARAM");
+        break;
+    case LVXY_SC:
+        lv_str_cat(out, max, "SC:");
+        lv_str_cat(out, max, d && d->label ? d->label : "PARAM");
+        break;
+    case LVXY_MASTER: lv_str_cat(out, max, "MASTER"); break;
+    case LVXY_CLICK: lv_str_cat(out, max, "CLICK"); break;
+    case LVXY_COUNTIN: lv_str_cat(out, max, "COUNT-IN"); break;
+    case LVXY_MACRO_VAL:
+        lv_str_cat(out, max, "MACRO ");
+        { char t[4]; vg_itoa((int)b->id + 1, t); lv_str_cat(out, max, t); }
+        break;
+    case LVXY_PERF_K: {
+        static const char *const PN[4] = {"FILTER", "CRUSH", "THROW", "DEPTH"};
+        lv_str_cat(out, max, "PERF ");
+        lv_str_cat(out, max, PN[b->id & 3]);
+        break; }
+    case LVXY_SMP_SLICES: lv_str_cat(out, max, "SMP SLICES"); break;
+    case LVXY_SMP_SCRUB: lv_str_cat(out, max, "SMP SCRUB"); break;
+    case LVXY_ARP_STRUM:
+        out[0] = 'T'; out[1] = (char)('1' + b->trk); out[2] = ' '; out[3] = 0;
+        lv_str_cat(out, max, "STRUM");
+        break;
+    default: break;
+    }
+}
+static void lv_xy_bind_value(const lv_xy_bind_t *b, char *out, int max)
+{
+    if (!out || max <= 0) return;
+    out[0] = 0;
+    if (!lv_xy_valid(b)) return;
+    const param_desc_t *d = lv_xy_desc(b);
+    if (d) {
+        char val[20]; const char *u = "";
+        param_format(d, lv_round(lv_xy_get(b)), val, &u);
+        lv_str_cat(out, max, val);
+        if (u && u[0]) lv_str_cat(out, max, u);
+        return;
+    }
+    vg_itoa(lv_round(lv_xy_get(b)), out);
+    if (b->kind == LVXY_MASTER || b->kind == LVXY_SMP_SCRUB || b->kind == LVXY_ARP_STRUM)
+        lv_str_cat(out, max, "%");
+}
+static int lv_xy_bind_from_knob(const lv_knob_t *q, lv_xy_bind_t *b)
+{
+    if (!q || !b) return 0;
+    b->kind = LVXY_NONE; b->trk = 0; b->id = 0;
+    switch (q->kind) {
+    case KK_TRACK: b->kind = LVXY_TRACK; b->trk = (int16_t)song.sel; b->id = (int16_t)q->id; return 1;
+    case KK_GLOBAL: b->kind = LVXY_GLOBAL; b->id = (int16_t)q->id; return 1;
+    case KK_SC: b->kind = LVXY_SC; b->id = (int16_t)(q->id & 3u); return 1;
+    case KK_MASTER: b->kind = LVXY_MASTER; return 1;
+    case KK_CLICK: b->kind = LVXY_CLICK; return 1;
+    case KK_COUNTIN: b->kind = LVXY_COUNTIN; return 1;
+    case KK_MACRO_VAL: b->kind = LVXY_MACRO_VAL; b->id = (int16_t)lv_cur_macro(); return 1;
+    case KK_PERF_K: b->kind = LVXY_PERF_K; b->id = (int16_t)q->id; return 1;
+    case KK_SMP_SLICES: b->kind = LVXY_SMP_SLICES; b->trk = (int16_t)(TSEL - trk); return 1;
+    case KK_SMP_SCRUB: b->kind = LVXY_SMP_SCRUB; b->trk = (int16_t)(TSEL - trk); return 1;
+    default: return 0;
+    }
+}
+static void lv_xy_sync_axis(int axis);
+static void lv_xy_sanitize(void)
+{
+    for (int a = 0; a < 2; a++) {
+        if (!lv_xy_valid(&lv_xy_bind[a])) { lv_xy_bind[a].kind = LVXY_NONE; lv_xy_bind[a].trk = lv_xy_bind[a].id = 0; }
+    }
+    lv_xy_x = 128; lv_xy_y = 128;
+    lv_xy_modal = lv_xy_learn = lv_xy_drag = 0;
+    lv_smp_rec_slot = 0;
+    lv_rec_ui_track = 0;
+    lv_xy_sync_axis(0);
+    lv_xy_sync_axis(1);
+}
+static void lv_xy_sync_axis(int axis)
+{
+    const lv_xy_bind_t *b = &lv_xy_bind[axis & 1];
+    float mn, mx;
+    if (!lv_xy_range(b, &mn, &mx)) return;
+    float f = mx > mn ? (lv_xy_get(b) - mn) / (mx - mn) : 0.0f;
+    if (f < 0.0f) f = 0.0f; if (f > 1.0f) f = 1.0f;
+    int pos = lv_clamp(lv_round(f * 255.0f), 0, 255);
+    if (axis) lv_xy_y = (uint8_t)pos; else lv_xy_x = (uint8_t)pos;
+}
+static void lv_xy_apply(void)
+{
+    for (int a = 0; a < 2; a++) {
+        float mn, mx;
+        if (!lv_xy_range(&lv_xy_bind[a], &mn, &mx)) continue;
+        float f = (float)(a ? lv_xy_y : lv_xy_x) / 255.0f;
+        lv_xy_set(&lv_xy_bind[a], mn + (mx - mn) * f);
+    }
+}
+static void lv_xy_touch_set(int x, int y)
+{
+    int px, py, pw, ph; lv_xy_pad_rect(&px, &py, &pw, &ph);
+    int nx = lv_clamp((x - px) * 255 / (pw > 1 ? pw - 1 : 1), 0, 255);
+    int ny = lv_clamp((py + ph - 1 - y) * 255 / (ph > 1 ? ph - 1 : 1), 0, 255);
+    lv_xy_x = (uint8_t)nx;
+    lv_xy_y = (uint8_t)ny;
+    lv_xy_apply();
+}
+static void lv_xy_open(void)
+{
+    lv_xy_modal = 1;
+    lv_xy_learn = 0;
+    lv_xy_drag = 0;
+    lv_track_modal = 0;
+    lv_perf_modal = 0;
+    lv_nav_open = 0; lv_nav_auto = 0;
+    lv_xy_sync_axis(0);
+    lv_xy_sync_axis(1);
+}
+static void lv_xy_begin_learn(int axis)
+{
+    if (axis < 1 || axis > 2) return;
+    lv_xy_learn = (uint8_t)axis;
+    lv_xy_modal = 0;
+    lv_xy_drag = 0;
+}
+static void lv_xy_learn_capture(const lv_xy_bind_t *b)
+{
+    if (!lv_xy_learn || !lv_xy_valid(b)) return;
+    int axis = (int)lv_xy_learn - 1;
+    lv_xy_bind[axis] = *b;
+    lv_xy_learn = 0;
+    lv_xy_sync_axis(axis);
+    lv_xy_modal = 1;
+    lv_xy_drag = 0;
+    char nb[32]; lv_xy_bind_name(b, nb, sizeof nb);
+    lv_toast2(axis ? "Y = " : "X = ", nb);
+}
+static void lv_xy_target_text(int axis, char *b, int max)
+{
+    if (!b || max <= 0) return;
+    b[0] = 0;
+    lv_str_cat(b, max, axis ? "Y  " : "X  ");
+    const lv_xy_bind_t *bd = &lv_xy_bind[axis & 1];
+    lv_xy_bind_name(bd, b + lv_str_len(b), max - lv_str_len(b));
+    if (!lv_xy_valid(bd)) return;
+    lv_str_cat(b, max, " ");
+    char vb[20]; vb[0] = 0;
+    lv_xy_bind_value(bd, vb, sizeof vb);
+    lv_str_cat(b, max, vb);
+}
+static void lv_draw_xy_modal(void)
+{
+    vg_rect(0, 0, 480, 320, 0x030306);
+    vg_text("X/Y PERFORMANCE PAD", 12, 6, VG_MED, UACC, VG_LEFT);
+    vg_text("DRAG: X + Y MODULATE THEIR LEARNED PARAMETERS", 432, 8, VG_SMALL, UMUTED, VG_RIGHT);
+    int cx, cy, cw, ch; lv_xy_close_rect(&cx, &cy, &cw, &ch);
+    vg_round(cx, cy, cw, ch, 5, UCELL2);
+    vg_frame(cx, cy, cw, ch, 1, URED);
+    vg_text("X", cx + cw / 2, cy + 2, VG_MED, URED, VG_CENTER);
+    int px, py, pw, ph; lv_xy_pad_rect(&px, &py, &pw, &ph);
+    vg_round(px, py, pw, ph, 10, UCELL);
+    vg_frame(px, py, pw, ph, 2, (lv_xy_valid(&lv_xy_bind[0]) || lv_xy_valid(&lv_xy_bind[1])) ? UACC : USEP);
+    for (int i = 1; i < 8; i++) vg_rect(px + (pw * i) / 8, py + 2, 1, ph - 4, 0x17132A);
+    for (int j = 1; j < 4; j++) vg_rect(px + 2, py + (ph * j) / 4, pw - 4, 1, 0x17132A);
+    vg_text("Y", px + 10, py + 7, VG_SMALL, 0xD946FF, VG_LEFT);
+    vg_text("X", px + pw - 18, py + ph - 20, VG_SMALL, UACC, VG_RIGHT);
+    int hx = px + (int)lv_xy_x * (pw - 1) / 255;
+    int hy = py + ph - 1 - (int)lv_xy_y * (ph - 1) / 255;
+    vg_rect(hx, py + 2, 1, ph - 4, 0x5ADFFF);
+    vg_rect(px + 2, hy, pw - 4, 1, 0xD946FF);
+    vg_circle((float)hx, (float)hy, 11.0f, UACC);
+    vg_circle((float)hx, (float)hy, 8.0f, 0x05050A);
+    vg_circle((float)hx, (float)hy, 3.2f, 0xFFFFFF);
+    if (!lv_xy_valid(&lv_xy_bind[0]) || !lv_xy_valid(&lv_xy_bind[1])) {
+        vg_text("TAP LEARN X / Y, THEN TURN ANY KNOB", px + pw / 2, py + ph - 22, VG_SMALL, UDIM, VG_CENTER);
+    }
+    {
+        char b[48];
+        lv_xy_target_text(0, b, sizeof b);
+        vg_text(b, 12, 266, VG_MED, UACC, VG_LEFT);
+        lv_xy_target_text(1, b, sizeof b);
+        vg_text(b, 246, 266, VG_MED, 0xD946FF, VG_LEFT);
+    }
+    int lx, ly, lw, lh;
+    lv_xy_learn_x_rect(&lx, &ly, &lw, &lh);
+    vg_round(lx, ly, lw, lh, 6, UACC);
+    vg_text("LEARN X", lx + lw / 2, ly + 5, VG_MED, 0x05050A, VG_CENTER);
+    lv_xy_learn_y_rect(&lx, &ly, &lw, &lh);
+    vg_round(lx, ly, lw, lh, 6, 0xD946FF);
+    vg_text("LEARN Y", lx + lw / 2, ly + 5, VG_MED, 0x05050A, VG_CENTER);
+}
+static void lv_draw_xy_learn_overlay(void)
+{
+    static const uint32_t C[6] = {0x00E5FF, 0xD946FF, 0xFFE600, 0x39FF88, 0xFF2A55, 0x2979FF};
+    int t = (int)(fm1_ms / 90u);
+    int t6 = t % 6;
+    int th = 5;
+    for (int x = 0; x < 480; x += 16) {
+        int k6 = (x / 16) % 6;
+        vg_rect(x, 0, 16, th, C[(k6 + t6) % 6]);
+        vg_rect(x, 320 - th, 16, th, C[(k6 - t6 + 6) % 6]);
+    }
+    for (int y = 0; y < 320; y += 16) {
+        int k6 = (y / 16) % 6;
+        vg_rect(0, y, th, 16, C[(k6 + t6 + 2) % 6]);
+        vg_rect(480 - th, y, th, 16, C[(k6 - t6 + 9) % 6]);
+    }
+    const char *msg = lv_xy_learn == 1 ? "LEARN X - TURN ANY PARAMETER KNOB (X/Y OR RETURN CANCELS)"
+                                       : "LEARN Y - TURN ANY PARAMETER KNOB (X/Y OR RETURN CANCELS)";
+    int w = vg_text_width(msg, VG_SMALL) + 24;
+    if (w > 464) w = 464;
+    vg_round(240 - w / 2, 266, w, 22, 6, 0x0A0812);
+    vg_frame(240 - w / 2, 266, w, 22, 1, C[t % 6]);
+    vg_text(msg, 240, 270, VG_SMALL, 0xFFFFFF, VG_CENTER);
+}
+
 /* ---- step editing ---- */
 static int lv_step_active(const step_t *s)
 {
@@ -1109,6 +1474,13 @@ static void lv_draw_header(void)
     vg_round(66, 1, bw, 16, 4, lv_nav_open ? UCELL2 : UCELL);
     vg_text(lv_page_title(), 72, 1, VG_MED, pc, VG_LEFT);
     vg_tri(66 + bw - 11, 6, 66 + bw - 7, 11, 66 + bw - 3, 6, pc);
+    {
+        int hot = lv_xy_modal || lv_xy_learn;
+        uint32_t bg = lv_xy_learn ? UYELLOW : hot ? UACC : UCELL;
+        vg_round(XY_BTN_X, XY_BTN_Y, XY_BTN_W, XY_BTN_H, 4, bg);
+        if (!hot) vg_frame(XY_BTN_X, XY_BTN_Y, XY_BTN_W, XY_BTN_H, 1, UACC);
+        vg_text("X/Y", XY_BTN_X + XY_BTN_W / 2, 1, VG_MED, hot ? 0x05050A : UACC, VG_CENTER);
+    }
     b[0] = 'P'; vg_itoa((int)(lv_pat_sel % NPATTERNS) + 1, b + 1);
     vg_round(300, 1, 58, 16, 4, (lv_page == PG_PAT) ? UCELL2 : UCELL);
     vg_text(b, 307, 1, VG_MED, (lv_page == PG_PAT) ? pc : UDIM, VG_LEFT);
@@ -1369,6 +1741,14 @@ static void lv_smp_zoom_rect(int *x, int *y, int *w, int *h)
 {
     *x = VX0 + VW0 - 82; *y = VY0 + 19; *w = 72; *h = 17;
 }
+static void lv_smp_rec_rect(int *x, int *y, int *w, int *h)
+{
+    *x = VX0 + VW0 - 82 - 74; *y = VY0 + 19; *w = 68; *h = 17;
+}
+static void lv_smp_slot_rect(int *x, int *y, int *w, int *h)
+{
+    *x = VX0 + VW0 - 82 - 74 - 6 - 78; *y = VY0 + 19; *w = 78; *h = 17;
+}
 static uint32_t lv_smp_view_span(void)
 {
     uint32_t z = smp_ui[lv_smp_part()].zoom;
@@ -1409,6 +1789,64 @@ static uint32_t lv_smp_show_zone(void)
 }
 static int32_t lv_wave_zi = -2;
 static int16_t lv_wave_mn[128], lv_wave_mx[128];
+
+static void lv_fmt_seconds(char *b, int max, uint32_t samples)
+{
+    uint32_t ds = (samples * 10u + LV_REC_RATE / 2u) / LV_REC_RATE;
+    char t[12]; t[0] = 0;
+    vg_itoa((int)(ds / 10u), t);
+    lv_str_cat(b, max, t);
+    char d[4] = {'.', (char)('0' + (int)(ds % 10u)), 's', 0};
+    lv_str_cat(b, max, d);
+}
+
+static void lv_smp_slot_cycle(void)
+{
+    if (lv_rec_busy()) return;
+    lv_smp_rec_slot = (uint8_t)((lv_smp_rec_slot + 1u) % FM1_XIP_USER_SLOTS);
+    char b[24]; b[0] = 0;
+    lv_str_cat(b, sizeof b, "REC TARGET USR");
+    char t[4]; vg_itoa((int)lv_smp_rec_slot + 1, t); lv_str_cat(b, sizeof b, t);
+    lv_toast(b);
+}
+static void lv_smp_rec_toggle(void)
+{
+    if (lv_rec_busy()) {
+        lv_rec_request_stop();
+        lv_toast("STOPPING RECORDING");
+        return;
+    }
+    lv_rec_ui_track = (uint8_t)song.sel;
+    lv_rec_start(lv_smp_rec_slot);
+    char b[32]; b[0] = 0;
+    lv_str_cat(b, sizeof b, "REC USR");
+    char t[4]; vg_itoa((int)lv_smp_rec_slot + 1, t); lv_str_cat(b, sizeof b, t);
+    lv_str_cat(b, sizeof b, " - TAP STOP");
+    lv_toast(b);
+}
+static int lv_rec_ui_poll(void)
+{
+    int r = lv_rec_poll();
+    if (r > 0) {
+        int slot = r - 1;
+        lv_wave_zi = -2;
+        if (lv_rec_ui_track < NTRK && (trk[lv_rec_ui_track].eng_req % NENGINES) == ENGI_SAMPLE) {
+            trk[lv_rec_ui_track].p[P_E0] = (int16_t)(SMP_NSETS + slot);
+            trk[lv_rec_ui_track].p[P_E5] = 0;
+            trk[lv_rec_ui_track].p[P_E6] = 100;
+            smp_ui_reset(&smp_ui[lv_rec_ui_track]);
+        }
+        char b[40]; b[0] = 0;
+        lv_str_cat(b, sizeof b, "SAVED USR");
+        char t[4]; vg_itoa(slot + 1, t); lv_str_cat(b, sizeof b, t);
+        lv_str_cat(b, sizeof b, " ");
+        lv_fmt_seconds(b, sizeof b, lv_rec_last_samples());
+        lv_toast(b);
+    } else if (r == -1) lv_toast("REC TOO SHORT - DISCARDED");
+    else if (r == -2) lv_toast("NO INPUT - ALLOW MIC / AUDIO INPUT");
+    return r;
+}
+
 static void lv_wave_load(uint32_t zi)
 {
     if (lv_wave_zi == (int32_t)zi) return;
@@ -1449,7 +1887,29 @@ static void lv_draw_sampler_ui(void)
     vg_text("SAMPLER", VX0 + 10, VY0 + 4, VG_MED, ecol, VG_LEFT);
     vg_text(SMP_ALL_NAMES[si % SMP_NALL], VX0 + 86, VY0 + 4, VG_MED, UFG, VG_LEFT);
     vg_text(N_SMP_MODE[mode % SMP_NMODE], VX0 + VW0 - 10, VY0 + 4, VG_MED, col, VG_RIGHT);
-    vg_text("DRAG HANDLES · PINCH ZOOM", VX0 + 10, VY0 + 22, VG_SMALL, UMUTED, VG_LEFT);
+    vg_text("DRAG / PINCH", VX0 + 10, VY0 + 22, VG_SMALL, UMUTED, VG_LEFT);
+    {
+        int sx, sy, sw, sh; lv_smp_slot_rect(&sx, &sy, &sw, &sh);
+        int busy = lv_rec_busy();
+        vg_round(sx, sy, sw, sh, 4, busy ? USEP : UCELL2);
+        if (!busy) vg_frame(sx, sy, sw, sh, 1, UACC);
+        char b[20]; b[0] = 0;
+        lv_str_cat(b, sizeof b, "SLOT USR");
+        char t[4]; vg_itoa((int)lv_smp_rec_slot + 1, t); lv_str_cat(b, sizeof b, t);
+        vg_text(b, sx + sw / 2, sy + 2, VG_SMALL, busy ? UMUTED : UFG, VG_CENTER);
+        int rx, ry, rw, rh; lv_smp_rec_rect(&rx, &ry, &rw, &rh);
+        int recording = lv_rec_recording();
+        vg_round(rx, ry, rw, rh, 4, recording ? UYELLOW : URED);
+        if (recording) {
+            vg_circle((float)(rx + 11), (float)(ry + 8), 3.5f, 0x05050A);
+            vg_text("STOP", rx + 37, ry + 2, VG_SMALL, 0x05050A, VG_CENTER);
+        } else if (lv_rec_busy()) {
+            vg_text("SAVE", rx + rw / 2, ry + 2, VG_SMALL, 0x05050A, VG_CENTER);
+        } else {
+            vg_circle((float)(rx + 11), (float)(ry + 8), 3.5f, 0x05050A);
+            vg_text("REC", rx + 37, ry + 2, VG_SMALL, 0x05050A, VG_CENTER);
+        }
+    }
     int zx, zy, zw, zh; lv_smp_zoom_rect(&zx, &zy, &zw, &zh);
     vg_round(zx, zy, zw, zh, 4, UCELL2);
     {
@@ -1534,6 +1994,25 @@ static void lv_draw_sampler_ui(void)
         vg_circle((float)hx, (float)hy, 5.0f, col);
     }
     vg_frame(wx, wy, ww, wh, 1, USEP);
+    if (lv_rec_busy()) {
+        uint32_t cnt = lv_rec_count();
+        int by = wy + wh - 18;
+        vg_round(wx + 2, by, ww - 4, 16, 3, 0x0A0812);
+        int fw = (int)((uint64_t)cnt * (uint32_t)(ww - 6) / LV_REC_MAX_SAMPLES);
+        if (fw > 0) vg_round(wx + 3, by + 1, fw > ww - 6 ? ww - 6 : fw, 14, 3, 0x5A1030);
+        {
+            char b[48]; b[0] = 0;
+            if (!lv_rec_saw_input()) lv_str_cat(b, sizeof b, "WAITING FOR INPUT - ALLOW MIC / AUDIO INPUT");
+            else {
+                lv_str_cat(b, sizeof b, lv_rec_recording() ? "REC USR" : "STOPPING USR");
+                char t[4]; vg_itoa((int)lv_smp_rec_slot + 1, t); lv_str_cat(b, sizeof b, t);
+                lv_str_cat(b, sizeof b, " ");
+                lv_fmt_seconds(b, sizeof b, cnt);
+                lv_str_cat(b, sizeof b, " / 7.2s");
+            }
+            vg_text(b, wx + ww / 2, by + 1, VG_SMALL, lv_rec_saw_input() ? 0xFFFFFF : UYELLOW, VG_CENTER);
+        }
+    }
     /* footer: values + hints */
     {
         char b[48], t[8]; b[0] = 0;
@@ -1546,7 +2025,8 @@ static void lv_draw_sampler_ui(void)
                 VX0 + VW0 - 10, VY0 + 160, VG_SMALL, UDIM, VG_RIGHT);
         vg_text("DRAG TRIM / SLICE / SCRUB HANDLES · PAN BODY · PINCH ZOOM",
                 VCX, VY0 + 180, VG_SMALL, UMUTED, VG_CENTER);
-        vg_text(lv_is_chop_mode() ? "PADS PLAY SLICES 1-16" : "PADS PLAY SLICE NOTES · ARP: A STRUM / B PROB",
+        vg_text(lv_is_chop_mode() ? "PADS PLAY SLICES 1-16 · REC: IN 1 MIC TO USR1-3"
+                                  : "PADS PLAY SLICE NOTES · REC: IN 1 MIC TO USR1-3",
                 VCX, VY0 + 198, VG_SMALL, UMUTED, VG_CENTER);
     }
 }
@@ -2559,6 +3039,10 @@ static int lv_sampler_page(void) { return lv_page == PG_SOUND && lv_sub == 4 && 
 #define FO_TRK 20        /* 20..27: track select */
 #define FO_ARROW 28      /* 28..35: track dropdown arrows */
 #define FO_PAT 40
+#define FO_XY_OPEN 41
+#define FO_XY_CLOSE 42
+#define FO_XY_LEARN_X 43
+#define FO_XY_LEARN_Y 44
 #define FO_CHIP 50       /* 50..57: nav sub-pages */
 #define FO_MIXM 60       /* 60..67 */
 #define FO_MIXS 70       /* 70..77 */
@@ -2581,10 +3065,19 @@ static int lv_sampler_page(void) { return lv_page == PG_SOUND && lv_sub == 4 && 
 #define FO_PERF_OFF 149
 #define FO_PERF_PAD 151  /* 151..166 */
 #define FO_SMP_ZOOM 170
+#define FO_SMP_REC 171
+#define FO_SMP_SLOT 172
 #define FO_ARP_CELL 200  /* 200..311: 7 x 16 lane cells */
 
 static void lv_focus_register(void)
 {
+    if (lv_xy_modal) {
+        int x, y, w, h;
+        lv_xy_close_rect(&x, &y, &w, &h); vf_button(FO_XY_CLOSE, x, y, w, h);
+        lv_xy_learn_x_rect(&x, &y, &w, &h); vf_button(FO_XY_LEARN_X, x, y, w, h);
+        lv_xy_learn_y_rect(&x, &y, &w, &h); vf_button(FO_XY_LEARN_Y, x, y, w, h);
+        return;
+    }
     vf_button(FO_PAGE, 66, 1, lv_header_page_w(), 16);
     if (lv_track_modal) {
         int x, y, w, h;
@@ -2632,6 +3125,7 @@ static void lv_focus_register(void)
         }
     }
     vf_button(FO_PAT, 300, 1, 58, 16);
+    vf_button(FO_XY_OPEN, XY_BTN_X, XY_BTN_Y, XY_BTN_W, XY_BTN_H);
     if (lv_nav_open) {
         /* modal is open: leave the rest for after the choice */
     } else if (lv_page != PG_PAT) {
@@ -2672,8 +3166,13 @@ static void lv_focus_register(void)
                 }
         }
         if (lv_sampler_page()) {
-            int x, y, w, h; lv_smp_zoom_rect(&x, &y, &w, &h);
+            int x, y, w, h;
+            lv_smp_zoom_rect(&x, &y, &w, &h);
             vf_button(FO_SMP_ZOOM, x, y, w, h);
+            lv_smp_rec_rect(&x, &y, &w, &h);
+            vf_button(FO_SMP_REC, x, y, w, h);
+            lv_smp_slot_rect(&x, &y, &w, &h);
+            vf_button(FO_SMP_SLOT, x, y, w, h);
         }
     } else {
         for (int i = 0; i < (int)NPATTERNS && i < 14; i++) {
@@ -2686,6 +3185,15 @@ static void lv_focus_register(void)
 static void lv_focus_press(int id)
 {
     if (id == FO_PAGE) lv_nav_manual(lv_nav_open ? 0 : 1);
+    else if (id == FO_XY_OPEN) {
+        if (lv_xy_learn) { lv_xy_learn = 0; lv_xy_modal = 1; lv_xy_drag = 0; }
+        else lv_xy_open();
+    }
+    else if (id == FO_XY_CLOSE) { lv_xy_modal = 0; lv_xy_drag = 0; }
+    else if (id == FO_XY_LEARN_X) lv_xy_begin_learn(1);
+    else if (id == FO_XY_LEARN_Y) lv_xy_begin_learn(2);
+    else if (id == FO_SMP_REC) lv_smp_rec_toggle();
+    else if (id == FO_SMP_SLOT) lv_smp_slot_cycle();
     else if (id >= FO_TAB && id < FO_TAB + LV_NSEC) {
         if (lv_nav_open) lv_nav_choose_section(id - FO_TAB);
         else lv_section_press(id - FO_TAB);
@@ -2738,6 +3246,7 @@ static void lv_focus_press(int id)
 
 void vibe_on_draw(uint16_t *fb)
 {
+    lv_rec_ui_poll();
     lv_daw_sync_all();
     lv_nav_expire();
     lv_lp_poll();
@@ -2749,6 +3258,7 @@ void vibe_on_draw(uint16_t *fb)
             vibe_label(VB_F1 + i, lv_shift ? LV_SOFT_SH[i] : LV_SOFT[i]);
             vibe_label(VB_K1 + i, LV_KEY_NAME[i]);
         }
+        if (lv_xy_learn) lv_draw_xy_learn_overlay();
         vf_begin();
         vf_end(UACC);
         return;
@@ -2761,7 +3271,9 @@ void vibe_on_draw(uint16_t *fb)
     if (lv_perf_modal) lv_draw_perf_modal();
     lv_draw_nav_popup();
     lv_draw_softkeys();
+    if (lv_xy_modal) lv_draw_xy_modal();
     lv_draw_toast();
+    if (lv_xy_learn) lv_draw_xy_learn_overlay();
     lv_draw_leds();
     vf_begin();
     lv_focus_register();
@@ -2878,6 +3390,16 @@ static void lv_button_event(const vibe_event *e)
     if (lp_ok) lv_lp_track(id);
     if (lv_help) {
         if (id == VB_HOME || id == VB_RETURN || id == VB_MENU) lv_help = 0;
+        return;
+    }
+    if (lv_xy_modal) {
+        if (id == VB_RETURN || id == VB_HOME || id == VB_MENU) { lv_xy_modal = 0; lv_xy_drag = 0; return; }
+        if (id != VB_PLAY && id != VB_STOP && id != VB_REC && id != VB_OCT_DOWN && id != VB_OCT_UP) {
+            lv_xy_modal = 0; lv_xy_drag = 0;
+        }
+    } else if (lv_xy_learn && id == VB_RETURN) {
+        lv_xy_learn = 0;
+        lv_toast("LEARN CANCELLED");
         return;
     }
     if (lv_track_modal) {
@@ -3004,6 +3526,26 @@ static void lv_encoder_event(int id, float val)
     if (s == 0) return;
     if (id >= VE_X1 && id < VE_X1 + 4) id = id - VE_X1;   /* extra encoders 1-4 shortcut the page knobs */
     if (id >= VE_X1) return;
+    if (lv_xy_learn) {
+        lv_xy_bind_t b;
+        int ok = 0;
+        b.kind = LVXY_NONE; b.trk = 0; b.id = 0;
+        if (lv_track_modal) {
+            if (id == VE_1) { b.kind = LVXY_TRACK; b.trk = (int16_t)song.sel; b.id = P_LEVEL; ok = 1; }
+            else if (id == VE_2) { b.kind = LVXY_TRACK; b.trk = (int16_t)song.sel; b.id = P_PAN; ok = 1; }
+        } else if (id <= VE_4) {
+            lv_knob_t k[4];
+            lv_get_knobs(k);
+            ok = lv_xy_bind_from_knob(&k[id], &b);
+        } else if (id == VE_B && lv_page == PG_ARP) {
+            b.kind = LVXY_TRACK; b.trk = (int16_t)song.sel; b.id = P_APROB; ok = 1;
+        } else if (id == VE_A && lv_page == PG_ARP) {
+            b.kind = LVXY_ARP_STRUM; b.trk = (int16_t)song.sel; ok = 1;
+        }
+        if (ok && lv_xy_valid(&b)) lv_xy_learn_capture(&b);
+        else lv_toast("TURN A KNOB THAT HOLDS A PARAMETER");
+        return;
+    }
     if (lv_track_modal) {
         if (id == VE_1) TSEL->p[P_LEVEL] = (int16_t)lv_clamp((int)TSEL->p[P_LEVEL] + s * (lv_shift ? 1 : 2), 0, 127);
         else if (id == VE_2) TSEL->p[P_PAN] = (int16_t)lv_clamp((int)TSEL->p[P_PAN] + s * (lv_shift ? 1 : 2), -64, 63);
@@ -3171,6 +3713,27 @@ static void lv_touch_down(int x, int y)
 {
     lv_nav_expire();
     if (lv_help) return;
+    if (lv_xy_modal) {
+        int rx, ry, rw, rh;
+        lv_xy_close_rect(&rx, &ry, &rw, &rh);
+        if (x >= rx && x < rx + rw && y >= ry && y < ry + rh) { lv_xy_modal = 0; lv_xy_drag = 0; return; }
+        lv_xy_learn_x_rect(&rx, &ry, &rw, &rh);
+        if (x >= rx && x < rx + rw && y >= ry && y < ry + rh) { lv_xy_begin_learn(1); return; }
+        lv_xy_learn_y_rect(&rx, &ry, &rw, &rh);
+        if (x >= rx && x < rx + rw && y >= ry && y < ry + rh) { lv_xy_begin_learn(2); return; }
+        int px, py, pw, ph; lv_xy_pad_rect(&px, &py, &pw, &ph);
+        if (x >= px && x < px + pw && y >= py && y < py + ph) {
+            lv_xy_drag = 1;
+            lv_xy_touch_set(x, y);
+            return;
+        }
+        return;
+    }
+    if (lv_xy_btn_hit(x, y)) {
+        if (lv_xy_learn) { lv_xy_learn = 0; lv_xy_modal = 1; lv_xy_drag = 0; }
+        else lv_xy_open();
+        return;
+    }
     if (lv_track_modal) {
         int rx, ry, rw, rh;
         lv_tm_close_rect(&rx, &ry, &rw, &rh);
@@ -3292,6 +3855,10 @@ static void lv_touch_down(int x, int y)
         if (lv_arp_cell_hit(x, y, &lane, &step)) { lv_arp_toggle(lane, step); return; }
     }
     if (lv_sampler_page()) {
+        int sx, sy, sw, sh; lv_smp_slot_rect(&sx, &sy, &sw, &sh);
+        if (x >= sx && x < sx + sw && y >= sy && y < sy + sh) { lv_smp_slot_cycle(); return; }
+        lv_smp_rec_rect(&sx, &sy, &sw, &sh);
+        if (x >= sx && x < sx + sw && y >= sy && y < sy + sh) { lv_smp_rec_toggle(); return; }
         int zx, zy, zw, zh; lv_smp_zoom_rect(&zx, &zy, &zw, &zh);
         if (x >= zx && x < zx + zw && y >= zy && y < zy + zh) { lv_smp_cycle_zoom(); return; }
         int wx, wy, ww, wh; lv_smp_wave_rect(&wx, &wy, &ww, &wh);
@@ -3334,6 +3901,10 @@ static void lv_touch_down(int x, int y)
 
 static void lv_touch_move(int x, int y)
 {
+    if (lv_xy_modal) {
+        if (lv_xy_drag) lv_xy_touch_set(x, y);
+        return;
+    }
     if (lv_track_modal) {
         if (lv_tm_drag == 1) lv_tm_set_vol(x);
         else if (lv_tm_drag == 2) lv_tm_set_pan(x);
@@ -3377,6 +3948,7 @@ static void lv_touch_move(int x, int y)
 static void lv_touch_up(int x, int y)
 {
     (void)x; (void)y;
+    if (lv_xy_modal) { lv_xy_drag = 0; return; }
     if (lv_touch_btn_id >= 0) { lv_lp_release(lv_touch_btn_id); lv_touch_btn_id = -1; }
     if (lv_track_modal) { lv_tm_drag = 0; return; }
     if (lv_perf_modal) return;

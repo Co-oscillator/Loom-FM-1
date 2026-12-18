@@ -408,9 +408,149 @@ static void lv_perf_reset_latched(void)
     perf_latched = 0;
 }
 
+/* ---- user sample slots (USR1..USR3) + microphone capture ----
+ * The three 80 KiB FSMP slots are RAM-backed in hal/fm1_xip.h. The VIBE audio
+ * flow captures IN 1 (vibe_request(VIBE_REQ_AUDIO_INPUT)) into a temporary IMA
+ * ADPCM buffer at 22.05 kHz; the control flow finishes the slot on STOP (or the
+ * 7.25 s cap) and persists it with vibe_store_write. */
+#define LV_REC_RATE 22050u
+#define LV_REC_MAX_SAMPLES 160000u
+#define LV_REC_DATA_BYTES (((LV_REC_MAX_SAMPLES + 1u) / 2u))
+static uint8_t lv_rec_adpcm[LV_REC_DATA_BYTES];
+static volatile uint32_t lv_rec_go;       /* control: session id to start (0 = none) */
+static volatile uint32_t lv_rec_stop_req; /* control: session id asked to stop */
+static volatile uint32_t lv_rec_done;     /* audio: session id finished */
+static volatile uint32_t lv_rec_n;        /* audio: samples encoded this session */
+static volatile uint32_t lv_rec_input_ok; /* audio: input pointer was non-NULL */
+static uint32_t lv_rec_seq;
+static uint8_t lv_rec_target;
+static uint8_t lv_rec_ui_state;           /* 0 idle, 1 recording, 2 stopping */
+static uint32_t lv_rec_last_n;
+/* audio-flow-only encoder state */
+static uint32_t lv_rec_seen, lv_rec_running, lv_rec_n_local;
+static int32_t lv_rec_pred, lv_rec_idx, lv_rec_sum, lv_rec_cnt;
+static float lv_rec_phase;
+
+static const char *const LV_USR_FILES[FM1_XIP_USER_SLOTS] = {
+    "usr1.smp", "usr2.smp", "usr3.smp"
+};
+
+static void lv_usr_load_all(void)
+{
+    for (uint32_t k = 0; k < FM1_XIP_USER_SLOTS; k++) {
+        uint8_t *slot = fm1_user_slot(k);
+        if (!slot) continue;
+        memset(slot, 0, FM1_XIP_USER_SIZE);
+        int r = vibe_store_read(LV_USR_FILES[k], slot, (int)FM1_XIP_USER_SIZE);
+        (void)r;
+        smp_user_scan(k);
+    }
+}
+
+static int lv_rec_ima_encode(int32_t sample, int32_t *pred, int32_t *idx)
+{
+    int32_t step = IMA_STEP[(uint32_t)*idx <= 88u ? (uint32_t)*idx : 88u];
+    int32_t diff = sample - *pred, vd = step >> 3;
+    int code = 0;
+    if (diff < 0) { code = 8; diff = -diff; }
+    if (diff >= step) { code |= 4; diff -= step; vd += step; }
+    if (diff >= (step >> 1)) { code |= 2; diff -= step >> 1; vd += step >> 1; }
+    if (diff >= (step >> 2)) { code |= 1; diff -= step >> 2; vd += step >> 2; }
+    *pred = clamp(*pred + ((code & 8) ? -vd : vd), -32768, 32767);
+    *idx = clamp(*idx + IMA_IDX[code & 7], 0, 88);
+    return code;
+}
+
+static void lv_rec_start(uint32_t slot)
+{
+    if (lv_rec_ui_state) return;
+    uint32_t seq = lv_rec_seq + 1u;
+    if (!seq) seq = 1u;
+    lv_rec_seq = seq;
+    lv_rec_target = (uint8_t)(slot % FM1_XIP_USER_SLOTS);
+    memset(lv_rec_adpcm, 0, sizeof lv_rec_adpcm);
+    lv_rec_n = 0;
+    lv_rec_input_ok = 0;
+    lv_rec_done = 0;
+    lv_rec_stop_req = 0;
+    lv_rec_ui_state = 1;
+    VIBE_RELEASE();
+    lv_rec_go = seq;
+    vibe_input_mode(0, VIBE_IN_MIC);
+    vibe_request(VIBE_REQ_AUDIO_INPUT);
+}
+static void lv_rec_request_stop(void)
+{
+    if (lv_rec_ui_state == 1) {
+        lv_rec_ui_state = 2;
+        VIBE_RELEASE();
+        lv_rec_stop_req = lv_rec_seq;
+    }
+}
+static int lv_rec_busy(void) { return lv_rec_ui_state != 0; }
+static int lv_rec_recording(void) { return lv_rec_ui_state == 1; }
+static int lv_rec_saw_input(void) { return lv_rec_input_ok != 0; }
+static uint32_t lv_rec_count(void) { return lv_rec_n; }
+static uint32_t lv_rec_last_samples(void) { return lv_rec_last_n; }
+
+/* control flow: returns 0 nothing, slot+1 saved, -1 too short, -2 no input */
+static int lv_rec_poll(void)
+{
+    if (!lv_rec_ui_state) return 0;
+    uint32_t seq = lv_rec_seq;
+    if (!seq || lv_rec_done != seq) return 0;
+    VIBE_ACQUIRE();
+    uint32_t n = lv_rec_n;
+    int input_ok = lv_rec_input_ok != 0;
+    uint32_t k = lv_rec_target % FM1_XIP_USER_SLOTS;
+    lv_rec_go = 0;
+    lv_rec_stop_req = 0;
+    lv_rec_ui_state = 0;
+    VIBE_RELEASE();
+    if (!input_ok) return -2;
+    if (n < 512u) return -1;
+    if (n > LV_REC_MAX_SAMPLES) n = LV_REC_MAX_SAMPLES;
+    lv_rec_last_n = n;
+    uint8_t *slot = fm1_user_slot(k);
+    if (!slot) return -1;
+    memset(slot, 0, FM1_XIP_USER_SIZE);
+    smp_user_hdr_t h;
+    memset(&h, 0, sizeof h);
+    h.magic = SMP_USER_MAGIC;
+    h.version = 1;
+    h.nz = 1;
+    h.name[0] = 'U'; h.name[1] = 'S'; h.name[2] = 'R'; h.name[3] = (char)('1' + (int)k); h.name[4] = 0;
+    h.data_len = (n + 1u) / 2u;
+    h.zone[0].off = 0;
+    h.zone[0].n = n;
+    h.zone[0].ls = 0;
+    h.zone[0].le = n - 1u;
+    h.zone[0].rate = 32768u;         /* 22050 / 44100, Q16 */
+    h.zone[0].root16 = 960;          /* middle C */
+    h.zone[0].pred = 0;
+    h.zone[0].idx = 0;
+    h.zone[0].lo = 0;
+    h.zone[0].hi = 127;
+    h.zone[0].looped = 1;
+    memcpy(slot, &h, sizeof h);
+    memcpy(slot + SMP_USER_DATA, lv_rec_adpcm, h.data_len);
+    lv_q_panic(LV_TRK_MASK);
+    smp_user_scan(k);
+    vibe_store_write(LV_USR_FILES[k], slot, (int)(SMP_USER_DATA + h.data_len));
+    return (int)k + 1;
+}
+
+/* X/Y pad learned parameter binding (any knob parameter, not only DAW params) */
+enum {
+    LVXY_NONE = 0, LVXY_TRACK, LVXY_GLOBAL, LVXY_SC, LVXY_MASTER, LVXY_CLICK, LVXY_COUNTIN,
+    LVXY_MACRO_VAL, LVXY_PERF_K, LVXY_SMP_SLICES, LVXY_SMP_SCRUB, LVXY_ARP_STRUM
+};
+typedef struct { int16_t kind, trk, id; } lv_xy_bind_t;
+static lv_xy_bind_t lv_xy_bind[2];
+
 /* ---- state file (vibe_store_*) ---- */
 #define LV_SAVE_MAGIC 0x4C564231u   /* "LVB1" */
-#define LV_SAVE_VER   6u            /* v6: 8 freely assignable tracks + bypass; sampler UI for all 8 tracks */
+#define LV_SAVE_VER   7u            /* v7: XY pad learned target indices; v6: free tracks + bypass */
 #define LV_SAVE_TRK_OLD 5u          /* v2/v3: T1..T4 + DRM */
 #define LV_LEGACY_DRUM_TRK (NTRK - 1u)  /* index 7: old v2..v5 DRM slot (now track 8) */
 typedef struct {
@@ -431,6 +571,7 @@ typedef struct {
     lv_save_trk_t t[NTRK];
     macro_t macros[NMACROS];
     smp_ui_t smpui[NTRK];
+    lv_xy_bind_t xy[2];         /* v7: learned parameter binding per X/Y axis */
 } lv_save_t;
 static lv_save_t lv_save;
 static uint8_t lv_solo_mask, lv_arm_mask;
@@ -457,6 +598,8 @@ static void lv_store_save(void)
     }
     memcpy(lv_save.macros, loom_macros, sizeof lv_save.macros);
     memcpy(lv_save.smpui, smp_ui, sizeof lv_save.smpui);
+    lv_save.xy[0] = lv_xy_bind[0];
+    lv_save.xy[1] = lv_xy_bind[1];
     vibe_store_write("loomvibe.sav", &lv_save, (int)sizeof lv_save);
 }
 static uint8_t lv_remap_old_mask(uint8_t m)
@@ -497,12 +640,14 @@ static int lv_store_load(int boot)
     const int old_size = (int)(offsetof(lv_save_t, t) + LV_SAVE_TRK_OLD * sizeof(lv_save_trk_t));
     const int v4_size = (int)offsetof(lv_save_t, smpui);
     const int v5_size = (int)(((offsetof(lv_save_t, smpui) + 7u * sizeof(smp_ui_t)) + 3u) & ~(size_t)3u);
+    const int v6_size = (int)offsetof(lv_save_t, xy);
     int is_old = (lv_save.ver == 2u || lv_save.ver == 3u) && r == old_size;
     int is_v4 = lv_save.ver == 4u && r == v4_size;
     int is_v5 = lv_save.ver == 5u && r == v5_size;
-    int is_v6 = lv_save.ver == LV_SAVE_VER && r == (int)sizeof lv_save;
-    if (!is_old && !is_v4 && !is_v5 && !is_v6) return 0;
-    int is_new = is_v4 || is_v5 || is_v6;
+    int is_v6 = lv_save.ver == 6u && r == v6_size;
+    int is_v7 = lv_save.ver == LV_SAVE_VER && r == (int)sizeof lv_save;
+    if (!is_old && !is_v4 && !is_v5 && !is_v6 && !is_v7) return 0;
+    int is_new = is_v4 || is_v5 || is_v6 || is_v7;
 
     if (is_old) {
         /* v2/v3 stored T1..T4 + DRM (index 4). Move old DRM to track 8 (index 7) and fill T5..T7 defaults;
@@ -556,13 +701,19 @@ static int lv_store_load(int boot)
             }
         }
     }
-    if (is_v6) {
+    if (is_v7 || is_v6) {
         memcpy(smp_ui, lv_save.smpui, sizeof smp_ui);
     } else if (is_v5) {
         smp_ui_init_all();
         memcpy(smp_ui, lv_save.smpui, 7u * sizeof(smp_ui_t));
     } else {
         smp_ui_init_all();
+    }
+    if (is_v7) {
+        lv_xy_bind[0] = lv_save.xy[0];
+        lv_xy_bind[1] = lv_save.xy[1];
+    } else {
+        lv_xy_bind[0] = lv_xy_bind[1] = (lv_xy_bind_t){0, 0, 0};
     }
     for (uint32_t p = 0; p < NTRK; p++) smp_ui_sanitize(&smp_ui[p]);
     vibe_tempo_set((float)song.g[G_BPM]);
@@ -580,6 +731,56 @@ static double lv_phase;
 static float lv_prev_l, lv_prev_r, lv_next_l, lv_next_r;
 static int lv_rs_init;
 static uint32_t lv_mo_frame;
+
+static void lv_rec_audio_block(const float *in, int frames)
+{
+    uint32_t go = lv_rec_go;
+    if (go && go != lv_rec_seen) {
+        VIBE_ACQUIRE();
+        lv_rec_seen = go;
+        lv_rec_running = 1;
+        lv_rec_n_local = 0;
+        lv_rec_pred = 0;
+        lv_rec_idx = 0;
+        lv_rec_sum = 0;
+        lv_rec_cnt = 0;
+        lv_rec_phase = 0.0f;
+        lv_rec_input_ok = 0;
+        lv_rec_n = 0;
+    }
+    if (!lv_rec_running) return;
+    if (in) {
+        lv_rec_input_ok = 1;
+        float step = (float)LV_REC_RATE / (lv_sr > 1000.0f ? lv_sr : 48000.0f);
+        for (int i = 0; i < frames && lv_rec_n_local < LV_REC_MAX_SAMPLES; i++) {
+            float x = in[i];
+            if (!(x == x)) x = 0.0f;
+            if (x > 1.0f) x = 1.0f; else if (x < -1.0f) x = -1.0f;
+            lv_rec_sum += (int32_t)(x * 32767.0f);
+            lv_rec_cnt++;
+            lv_rec_phase += step;
+            while (lv_rec_phase >= 1.0f && lv_rec_n_local < LV_REC_MAX_SAMPLES) {
+                lv_rec_phase -= 1.0f;
+                int32_t s = lv_rec_cnt ? lv_rec_sum / lv_rec_cnt : 0;
+                lv_rec_sum = 0;
+                lv_rec_cnt = 0;
+                if (s < -32768) s = -32768; else if (s > 32767) s = 32767;
+                int code = lv_rec_ima_encode(s, &lv_rec_pred, &lv_rec_idx);
+                uint32_t n = lv_rec_n_local;
+                if ((n & 1u) == 0u) lv_rec_adpcm[n >> 1] = (uint8_t)code;
+                else lv_rec_adpcm[n >> 1] |= (uint8_t)(code << 4);
+                lv_rec_n_local = n + 1u;
+            }
+        }
+        lv_rec_n = lv_rec_n_local;
+    }
+    if (lv_rec_n_local >= LV_REC_MAX_SAMPLES || lv_rec_stop_req == lv_rec_seen) {
+        lv_rec_n = lv_rec_n_local;
+        lv_rec_running = 0;
+        VIBE_RELEASE();
+        lv_rec_done = lv_rec_seen;
+    }
+}
 
 static void lv_render_block(void)
 {

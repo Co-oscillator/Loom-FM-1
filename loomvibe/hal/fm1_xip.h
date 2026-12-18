@@ -1,12 +1,33 @@
 /* SPDX-License-Identifier: GPL-3.0-only
- * LoomVibe: host replacement for the FM-1 XIP window header.  User sample slots
- * are empty on VIBE for now; this points at a safe zero page so the engine's
- * probe sees no "FSMP" header instead of dereferencing an FM-1 flash address. */
+ * LoomVibe: host replacement for the FM-1 XIP window header.
+ * The three 80 KiB user sample slots (USR1..USR3) live in a RAM-backed XIP
+ * window here, so the engine's FSMP scanner/decoder works unchanged and the
+ * firmware can record microphone input into them (persisted via vibe_store_*).
+ * Other FM-1 flash addresses still point at a safe zero page. */
 #pragma once
 #include <stdint.h>
+
+#define FM1_XIP_USER_SLOTS 3u
+#define FM1_XIP_USER_BASE  0xA0000u
+#define FM1_XIP_USER_SIZE  0x14000u
+
+static union {
+    uint64_t align;
+    uint8_t b[FM1_XIP_USER_SLOTS][FM1_XIP_USER_SIZE];
+} fm1_user_store;
+
+static inline uint8_t *fm1_user_slot(uint32_t k)
+{
+    return k < FM1_XIP_USER_SLOTS ? fm1_user_store.b[k] : (uint8_t *)0;
+}
+
 static inline const uint8_t *fm1_xip_ptr(uint32_t off)
 {
-    (void)off;
     static const uint8_t zero[512];
+    if (off >= FM1_XIP_USER_BASE &&
+        off < FM1_XIP_USER_BASE + FM1_XIP_USER_SLOTS * FM1_XIP_USER_SIZE) {
+        uint32_t d = off - FM1_XIP_USER_BASE;
+        return fm1_user_store.b[d / FM1_XIP_USER_SIZE] + (d % FM1_XIP_USER_SIZE);
+    }
     return zero;
 }
