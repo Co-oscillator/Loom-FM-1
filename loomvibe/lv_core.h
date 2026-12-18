@@ -408,13 +408,16 @@ static void lv_perf_reset_latched(void)
     perf_latched = 0;
 }
 
-/* ---- user sample slots (USR1..USR3) + microphone capture ----
- * The three 80 KiB FSMP slots are RAM-backed in hal/fm1_xip.h. The VIBE audio
- * flow captures IN 1 (vibe_request(VIBE_REQ_AUDIO_INPUT)) into a temporary IMA
- * ADPCM buffer at 22.05 kHz; the control flow finishes the slot on STOP (or the
- * 7.25 s cap) and persists it with vibe_store_write. */
-#define LV_REC_RATE 22050u
-#define LV_REC_MAX_SAMPLES 160000u
+/* ---- user sample banks (A..H × 8 slots = 64) + microphone capture ----
+ * The eight active-bank slots (USR1..USR8) are RAM-backed 1 MiB FSMP slots in
+ * hal/fm1_xip.h; the full library lives in host storage (microSD on the VIBE,
+ * IndexedDB in the browser, inside the DAW project in VST) as smp/<bank>/<n>.fsmp.
+ * The audio flow captures IN 1 (vibe_request(VIBE_REQ_AUDIO_INPUT)) into a
+ * temporary IMA ADPCM buffer at 44.1 kHz; control flow finishes the slot on
+ * STOP (or the 45 s cap), selects it, and persists it with vibe_store_write. */
+#define LV_USR_BANKS 8u
+#define LV_REC_RATE 44100u
+#define LV_REC_MAX_SAMPLES (45u * LV_REC_RATE)
 #define LV_REC_DATA_BYTES (((LV_REC_MAX_SAMPLES + 1u) / 2u))
 static uint8_t lv_rec_adpcm[LV_REC_DATA_BYTES];
 static volatile uint32_t lv_rec_go;       /* control: session id to start (0 = none) */
@@ -423,28 +426,68 @@ static volatile uint32_t lv_rec_done;     /* audio: session id finished */
 static volatile uint32_t lv_rec_n;        /* audio: samples encoded this session */
 static volatile uint32_t lv_rec_input_ok; /* audio: input pointer was non-NULL */
 static uint32_t lv_rec_seq;
-static uint8_t lv_rec_target;
+static uint8_t lv_rec_target, lv_rec_target_bank, lv_rec_last_bank_v;
 static uint8_t lv_rec_ui_state;           /* 0 idle, 1 recording, 2 stopping */
 static uint32_t lv_rec_last_n;
+static uint8_t lv_smp_bank;               /* active user bank A..H (0..7) */
+static uint8_t lv_bank_pending, lv_bank_load;
+static uint32_t lv_bank_ms;
 /* audio-flow-only encoder state */
 static uint32_t lv_rec_seen, lv_rec_running, lv_rec_n_local;
 static int32_t lv_rec_pred, lv_rec_idx, lv_rec_sum, lv_rec_cnt;
 static float lv_rec_phase;
 
-static const char *const LV_USR_FILES[FM1_XIP_USER_SLOTS] = {
-    "usr1.smp", "usr2.smp", "usr3.smp"
-};
+static const char *const LV_USR_LEGACY[3] = {"usr1.smp", "usr2.smp", "usr3.smp"};
 
-static void lv_usr_load_all(void)
+static void lv_usr_path(char *b, uint8_t bank, uint8_t slot)
 {
-    for (uint32_t k = 0; k < FM1_XIP_USER_SLOTS; k++) {
+    b[0] = 's'; b[1] = 'm'; b[2] = 'p'; b[3] = '/';
+    b[4] = (char)('a' + (int)(bank % LV_USR_BANKS));
+    b[5] = '/';
+    b[6] = (char)('1' + (int)(slot % SMP_USER_SLOTS));
+    b[7] = '.'; b[8] = 'f'; b[9] = 's'; b[10] = 'm'; b[11] = 'p'; b[12] = 0;
+}
+
+static void lv_usr_load_bank_now(uint8_t bank)
+{
+    lv_smp_bank = (uint8_t)(bank % LV_USR_BANKS);
+    lv_bank_pending = 0;
+    for (uint32_t k = 0; k < SMP_USER_SLOTS && k < FM1_XIP_USER_SLOTS; k++) {
         uint8_t *slot = fm1_user_slot(k);
         if (!slot) continue;
         memset(slot, 0, FM1_XIP_USER_SIZE);
-        int r = vibe_store_read(LV_USR_FILES[k], slot, (int)FM1_XIP_USER_SIZE);
-        (void)r;
+        char path[24];
+        lv_usr_path(path, lv_smp_bank, (uint8_t)k);
+        int sz = vibe_store_size(path);
+        const char *src = path;
+        if ((sz <= 0 || sz > (int)FM1_XIP_USER_SIZE) && lv_smp_bank == 0 && k < 3) {
+            src = LV_USR_LEGACY[k];
+            sz = vibe_store_size(src);
+        }
+        if (sz > 0 && sz <= (int)FM1_XIP_USER_SIZE) {
+            int r = vibe_store_read(src, slot, sz);
+            if (r != sz) memset(slot, 0, FM1_XIP_USER_SIZE);
+        }
         smp_user_scan(k);
     }
+}
+
+static void lv_usr_bank_request(uint8_t bank)
+{
+    lv_bank_load = (uint8_t)(bank % LV_USR_BANKS);
+    lv_smp_bank = lv_bank_load;
+    lv_bank_pending = 1;
+    lv_bank_ms = fm1_ms;
+    lv_q_panic(LV_TRK_MASK);
+}
+
+/* called from draw in the control flow: swaps the bank once the panic has been heard */
+static int lv_usr_bank_poll(void)
+{
+    if (!lv_bank_pending) return 0;
+    if (fm1_ms - lv_bank_ms < 80u) return 0;
+    lv_usr_load_bank_now(lv_bank_load);
+    return 1;
 }
 
 static int lv_rec_ima_encode(int32_t sample, int32_t *pred, int32_t *idx)
@@ -461,13 +504,14 @@ static int lv_rec_ima_encode(int32_t sample, int32_t *pred, int32_t *idx)
     return code;
 }
 
-static void lv_rec_start(uint32_t slot)
+static void lv_rec_start(uint32_t slot, uint32_t bank)
 {
     if (lv_rec_ui_state) return;
     uint32_t seq = lv_rec_seq + 1u;
     if (!seq) seq = 1u;
     lv_rec_seq = seq;
-    lv_rec_target = (uint8_t)(slot % FM1_XIP_USER_SLOTS);
+    lv_rec_target = (uint8_t)(slot % SMP_USER_SLOTS);
+    lv_rec_target_bank = (uint8_t)(bank % LV_USR_BANKS);
     memset(lv_rec_adpcm, 0, sizeof lv_rec_adpcm);
     lv_rec_n = 0;
     lv_rec_input_ok = 0;
@@ -492,6 +536,7 @@ static int lv_rec_recording(void) { return lv_rec_ui_state == 1; }
 static int lv_rec_saw_input(void) { return lv_rec_input_ok != 0; }
 static uint32_t lv_rec_count(void) { return lv_rec_n; }
 static uint32_t lv_rec_last_samples(void) { return lv_rec_last_n; }
+static uint8_t lv_rec_last_bank(void) { return lv_rec_last_bank_v; }
 
 /* control flow: returns 0 nothing, slot+1 saved, -1 too short, -2 no input */
 static int lv_rec_poll(void)
@@ -502,7 +547,8 @@ static int lv_rec_poll(void)
     VIBE_ACQUIRE();
     uint32_t n = lv_rec_n;
     int input_ok = lv_rec_input_ok != 0;
-    uint32_t k = lv_rec_target % FM1_XIP_USER_SLOTS;
+    uint32_t k = lv_rec_target % SMP_USER_SLOTS;
+    uint8_t bank = lv_rec_target_bank % LV_USR_BANKS;
     lv_rec_go = 0;
     lv_rec_stop_req = 0;
     lv_rec_ui_state = 0;
@@ -511,6 +557,7 @@ static int lv_rec_poll(void)
     if (n < 512u) return -1;
     if (n > LV_REC_MAX_SAMPLES) n = LV_REC_MAX_SAMPLES;
     lv_rec_last_n = n;
+    lv_rec_last_bank_v = bank;
     uint8_t *slot = fm1_user_slot(k);
     if (!slot) return -1;
     memset(slot, 0, FM1_XIP_USER_SIZE);
@@ -525,7 +572,7 @@ static int lv_rec_poll(void)
     h.zone[0].n = n;
     h.zone[0].ls = 0;
     h.zone[0].le = n - 1u;
-    h.zone[0].rate = 32768u;         /* 22050 / 44100, Q16 */
+    h.zone[0].rate = 65536u;         /* 44100 / 44100, Q16 */
     h.zone[0].root16 = 960;          /* middle C */
     h.zone[0].pred = 0;
     h.zone[0].idx = 0;
@@ -536,7 +583,9 @@ static int lv_rec_poll(void)
     memcpy(slot + SMP_USER_DATA, lv_rec_adpcm, h.data_len);
     lv_q_panic(LV_TRK_MASK);
     smp_user_scan(k);
-    vibe_store_write(LV_USR_FILES[k], slot, (int)(SMP_USER_DATA + h.data_len));
+    char path[24];
+    lv_usr_path(path, bank, (uint8_t)k);
+    vibe_store_write(path, slot, (int)(SMP_USER_DATA + h.data_len));
     return (int)k + 1;
 }
 
@@ -587,6 +636,7 @@ static void lv_store_save(void)
     lv_save.octave = (int8_t)song.octave;
     lv_save.solo = lv_solo_mask; lv_save.arm = lv_arm_mask;
     lv_save.click_mode_v = click_mode; lv_save.click_lvl_v = click_lvl; lv_save.cin_bars_v = cin_bars;
+    lv_save.rsv[2] = lv_smp_bank;
     for (uint32_t k = 0; k < NTRK; k++) {
         lv_save_trk_t *st = &lv_save.t[k];
         track_t *t = &trk[k];
@@ -712,12 +762,14 @@ static int lv_store_load(int boot)
     if (is_v7) {
         lv_xy_bind[0] = lv_save.xy[0];
         lv_xy_bind[1] = lv_save.xy[1];
+        lv_smp_bank = lv_save.rsv[2] < LV_USR_BANKS ? lv_save.rsv[2] : 0u;   /* v1.8: bank in reserved byte (0 = bank A for v1.7 saves) */
     } else {
         lv_xy_bind[0] = lv_xy_bind[1] = (lv_xy_bind_t){0, 0, 0};
+        lv_smp_bank = 0;
     }
     for (uint32_t p = 0; p < NTRK; p++) smp_ui_sanitize(&smp_ui[p]);
     vibe_tempo_set((float)song.g[G_BPM]);
-    if (!boot) lv_q_panic(LV_TRK_MASK);
+    if (!boot) lv_usr_bank_request(lv_smp_bank);
     return 1;
 }
 
@@ -782,19 +834,56 @@ static void lv_rec_audio_block(const float *in, int frames)
     }
 }
 
+/* ---- live oscilloscope ring (master mix, written by audio flow; read in draw) ---- */
+#define LV_SCOPE_RING 2048u
+#define LV_SCOPE_FRAMES 9u
+#define LV_SCOPE_PTS 64u
+#define LV_SCOPE_WIN 1024u
+static int16_t lv_scope_ring[LV_SCOPE_RING];
+static volatile uint32_t lv_scope_wr;
+static int16_t lv_scope_hist[LV_SCOPE_FRAMES][LV_SCOPE_PTS];
+static uint32_t lv_scope_last_wr;
+
+static void lv_scope_update(void)
+{
+    uint32_t wr = lv_scope_wr;
+    if (wr == lv_scope_last_wr) return;
+    VIBE_ACQUIRE();
+    lv_scope_last_wr = wr;
+    uint32_t avail = wr < LV_SCOPE_RING ? wr : LV_SCOPE_RING;
+    uint32_t win = LV_SCOPE_WIN;
+    if (win > avail) win = avail;
+    for (uint32_t f = LV_SCOPE_FRAMES - 1u; f > 0u; f--)
+        memcpy(lv_scope_hist[f], lv_scope_hist[f - 1u], sizeof lv_scope_hist[0]);
+    if (win < 2u) { memset(lv_scope_hist[0], 0, sizeof lv_scope_hist[0]); return; }
+    uint32_t base = wr - win;
+    for (uint32_t p = 0; p < LV_SCOPE_PTS; p++) {
+        uint32_t a = base + (uint32_t)(((uint64_t)p * win) / LV_SCOPE_PTS);
+        uint32_t b = base + (uint32_t)(((uint64_t)(p + 1u) * win) / LV_SCOPE_PTS);
+        if (b <= a) b = a + 1u;
+        int32_t sum = 0, cnt = 0;
+        for (uint32_t k = a; k < b && k < wr; k++) { sum += lv_scope_ring[k & (LV_SCOPE_RING - 1u)]; cnt++; }
+        lv_scope_hist[0][p] = (int16_t)(cnt ? clamp(sum / cnt, -32768, 32767) : 0);
+    }
+}
+
 static void lv_render_block(void)
 {
     lv_process_queue();
     lv_strum_tick(CTL);
     mix_block(lv_mix32, CTL);
     click_render(lv_mix32, CTL);
+    uint32_t sw = lv_scope_wr;
     for (uint32_t i = 0; i < CTL; i++) {
         int32_t l = lv_mix32[2u * i], r = lv_mix32[2u * i + 1u];
         if (l > 32767) l = 32767; else if (l < -32768) l = -32768;
         if (r > 32767) r = 32767; else if (r < -32768) r = -32768;
         lv_pipe_l[i] = (float)l * (1.0f / 32768.0f);
         lv_pipe_r[i] = (float)r * (1.0f / 32768.0f);
+        lv_scope_ring[(sw + i) & (LV_SCOPE_RING - 1u)] = (int16_t)((l + r) >> 1);
     }
+    VIBE_RELEASE();
+    lv_scope_wr = sw + CTL;
     lv_pipe_i = 0;
     lv_ms_acc += CTL * 1000u;
     while (lv_ms_acc >= (uint32_t)FS) { lv_ms_acc -= (uint32_t)FS; fm1_ms++; }

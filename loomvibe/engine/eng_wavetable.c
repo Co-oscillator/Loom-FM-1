@@ -29,8 +29,8 @@ static wt_part_t *wt_of(const track_t *t) { return (wt_part_t *)ENG_MEM(t - trk)
  * 5: USR1   - Scanned from User Sample Slot 1
  * 6: USR2   - Scanned from User Sample Slot 2
  * 7: USR3   - Scanned from User Sample Slot 3 */
-static const char *const N_WT_SRC[] = {"BASIC", "PIANO", "FLUTE", "SAX", "BREAK", "USR1", "USR2", "USR3"};
-#define WT_NSRC 8u
+static const char *const N_WT_SRC[] = {"BASIC", "PIANO", "FLUTE", "SAX", "BREAK", "USR1", "USR2", "USR3", "USR4", "USR5", "USR6", "USR7", "USR8"};
+#define WT_NSRC (5u + SMP_USER_SLOTS)
 
 /* Decode contiguous samples from an IMA ADPCM source into destination buffer,
  * with optional stride downsampling (stride = 4 for 2048-to-512 sample frames) */
@@ -250,7 +250,7 @@ static void wt_load_source(wt_part_t *wp, uint32_t src)
             off = sb->seg[0].off;
             total_len = sb->len;
         }
-    } else if (src >= 5 && src <= 7) { /* USR1 .. USR3 */
+    } else if (src >= 5u && src < 5u + SMP_USER_SLOTS) { /* USR1 .. USR8 */
         uint32_t slot = src - 5u;
         if (usr_nz[slot]) {
             data = SMP_DATA;

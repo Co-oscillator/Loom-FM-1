@@ -145,7 +145,7 @@ static const char *snd_missing(const track_t *t, uint32_t *code)
     }
     if (e == &ENG_WAVETABLE) {
         uint32_t wsrc = (uint32_t)clamp(t->p[P_E0], 0, WT_NSRC - 1u);
-        if (wsrc >= 5 && wsrc <= 7) {
+        if (wsrc >= 5u && wsrc < 5u + SMP_USER_SLOTS) {
             uint32_t slot = wsrc - 5u;
             *code = 128u + slot;
             return usr_nz[slot] ? 0 : N_WT_SRC[wsrc];

@@ -37,15 +37,17 @@ static uint32_t pow2_q16(int32_t d16)
     return oct >= 16u ? r << (oct - 16u) : r >> (16u - oct);
 }
 
-/* ---- user sample slots (loaded from the web editor into flash, see web/EDITOR_PROTOCOL.md)
- * 3 slots of 80 KiB at flash 0xA0000.. (Felucca data region), read through the plain XIP
- * window. Slot = header (magic, count, name, data length, CRC32) + up to 16 zones in the
- * smp_zone_t layout (off relative to the slot's data at +512) + IMA ADPCM data. */
+/* ---- user sample slots (active bank loaded into RAM-backed XIP, persisted by LoomVibe)
+ * 8 slots of 512-byte header + 1 MiB IMA data at flash 0xA0000.. (Felucca data region),
+ * read through the plain XIP window. Slot = header (magic, count, name, data length, CRC32)
+ * + up to 16 zones in the smp_zone_t layout (off relative to the slot's data at +512)
+ * + IMA ADPCM data. */
 #include "../hal/fm1_xip.h"   /* relative: hostsim includes this file too */
-#define SMP_USER_SLOTS 3
+#define SMP_USER_SLOTS 8
 #define SMP_USER_BASE 0xA0000u
-#define SMP_USER_SIZE 0x14000u
+#define SMP_USER_SIZE 0x100200u
 #define SMP_USER_DATA 512u
+#define SMP_USER_MASK (SMP_USER_SLOTS - 1u)
 #define SMP_USER_MAGIC 0x504D5346u                  /* "FSMP" */
 #define SMP_NALL (SMP_NSETS + SMP_USER_SLOTS)
 typedef struct {
@@ -58,7 +60,10 @@ typedef struct {
 } smp_user_hdr_t;                                   /* 32 + 16 x 28 = 480 B, data at +512 */
 static smp_zone_t usr_zone[SMP_USER_SLOTS][16];     /* RAM copy, off rebased onto SMP_DATA */
 static uint8_t usr_nz[SMP_USER_SLOTS];
-static const char *const SMP_ALL_NAMES[SMP_NALL] = {SMP_SET_NAMES_INIT, "USR1", "USR2", "USR3"};
+static uint32_t usr_grid[SMP_USER_SLOTS][128];      /* precomputed zone-0 decoder grid (control flow) */
+static uint8_t usr_grid_ok[SMP_USER_SLOTS];
+static void smp_user_grid_build(uint32_t k);
+static const char *const SMP_ALL_NAMES[SMP_NALL] = {SMP_SET_NAMES_INIT, "USR1", "USR2", "USR3", "USR4", "USR5", "USR6", "USR7", "USR8"};
 
 #ifndef SMP_USER_XIP                                /* host tests: a RAM image of the slots */
 #define SMP_USER_XIP(k) fm1_xip_ptr(SMP_USER_BASE + (k) * SMP_USER_SIZE)
@@ -81,6 +86,7 @@ static void smp_user_scan(uint32_t k)
     uint32_t i, base, nz = 0;
     smp_user_gen++;
     usr_nz[k] = 0;
+    usr_grid_ok[k] = 0;
     slc_user_scan(k, 0);
     if (h->magic == SMP_USER_MAGIC && h->version == 1 && h->nz && h->nz <= 16u &&
         h->data_len <= SMP_USER_SIZE - SMP_USER_DATA) {
@@ -102,6 +108,7 @@ static void smp_user_scan(uint32_t k)
         return;
     usr_nz[k] = (uint8_t)nz;
     slc_user_scan(k, 1);
+    smp_user_grid_build(k);
 }
 
 /* A missing sample (SAMPLE, GRAIN, SLICE: an empty or invalid user slot, a set this build has no data for) plays
@@ -131,7 +138,7 @@ static int smp_set_missing(uint32_t si)
 /* zone index in a voice: < 0x8000 built-in, else 0x8000 | slot << 5 | zone */
 static inline const smp_zone_t *smp_zone(uint32_t zi)
 {
-    return zi < 0x8000u ? &SMP_ZONES[zi] : &usr_zone[(zi >> 5) & 3u][zi & 31u];
+    return zi < 0x8000u ? &SMP_ZONES[zi] : &usr_zone[(zi >> 5) & SMP_USER_MASK][zi & 31u];
 }
 
 /* voice: ph[0] position (samples), ph[1] fraction Q16, s[0] predictor, s[1] step
@@ -274,12 +281,40 @@ static inline int32_t smp_decode_at(const smp_zone_t *z, uint32_t pos, int32_t *
     uint32_t code = (pos & 1u) ? (b >> 4) : (b & 15u);
     return smp_ima_step(code, pred, idx);
 }
+/* control flow: precompute the 128 decoder checkpoints of user slot k's first zone once */
+static void smp_user_grid_build(uint32_t k)
+{
+    if (k >= SMP_USER_SLOTS) return;
+    for (uint32_t j = 0; j < 128u; j++) usr_grid[k][j] = 0;
+    usr_grid_ok[k] = 0;
+    if (!usr_nz[k]) return;
+    const smp_zone_t *z = &usr_zone[k][0];
+    if (!z->n) return;
+    uint32_t pos = 0;
+    int32_t pred = 0, idx = 0;
+    for (uint32_t j = 0; j < 128u; j++) {
+        uint32_t target = (uint32_t)(((uint64_t)j * z->n) >> 7);
+        while (pos < target && pos < z->n) {
+            smp_decode_at(z, pos, &pred, &idx);
+            pos++;
+        }
+        usr_grid[k][j] = (uint32_t)(uint16_t)pred | ((uint32_t)idx << 16);
+    }
+    usr_grid_ok[k] = 1;
+}
 static void smp_ensure_grid(smp_part_t *sp, const smp_zone_t *z, uint32_t zi)
 {
     if (!sp) return;
     if (sp->grid_zone == zi + 1u) return;
     sp->grid_zone = zi + 1u;
     if (!z || !z->n) return;
+    if (zi >= 0x8000u && (zi & 31u) == 0u) {
+        uint32_t us = (zi >> 5) & SMP_USER_MASK;
+        if (us < SMP_USER_SLOTS && usr_grid_ok[us] && z == &usr_zone[us][0] && usr_zone[us][0].n == z->n) {
+            memcpy(sp->grid, usr_grid[us], sizeof sp->grid);
+            return;
+        }
+    }
     uint32_t pos = 0, k;
     int32_t pred = 0, idx = 0;
     for (k = 0; k < SMP_GRID; k++) {

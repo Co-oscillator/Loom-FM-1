@@ -111,7 +111,8 @@ static const char *const LV_HELP[] = {
     "KEYS", "play the selected track (OCT -/+ moves them)",
     "PADS", "chords 1-8, 9-16 strummed; SEQ: steps; MIX: mute/solo; LIVE FX: 4x4 pad mirror; SAMPLER: slices",
     "X/Y PAD", "top X/Y button: full-screen pad; LEARN X/Y then turn any knob to bind that knob's parameter",
-    "SAMPLER REC", "SAMPLE track SOUND>SAMPLER: SLOT USR1-3, REC captures IN 1 mic (allow host input), STOP saves",
+    "SAMPLER REC", "SAMPLE track SOUND>SAMPLER: BANK A-H + SLOT 1-8, REC captures IN 1 mic up to 45s, STOP saves",
+    "SCOPE", "SOUND EDIT pages: live engine-coloured oscilloscope; older frames recede and fade upward",
     "REC STOP PLAY", "transport and live recording",
     "HOME", "this overview (hold 1 s: firmware library)",
 };
@@ -1748,7 +1749,18 @@ static void lv_smp_rec_rect(int *x, int *y, int *w, int *h)
 }
 static void lv_smp_slot_rect(int *x, int *y, int *w, int *h)
 {
-    *x = VX0 + VW0 - 82 - 74 - 6 - 78; *y = VY0 + 19; *w = 78; *h = 17;
+    *x = VX0 + VW0 - 82 - 74 - 6 - 62; *y = VY0 + 19; *w = 62; *h = 17;
+}
+static void lv_smp_bank_rect(int *x, int *y, int *w, int *h)
+{
+    *x = VX0 + VW0 - 82 - 74 - 6 - 62 - 6 - 70; *y = VY0 + 19; *w = 70; *h = 17;
+}
+static void lv_smp_bank_slot_label(char *b, int max, uint8_t bank, uint8_t slot)
+{
+    b[0] = (char)('A' + (int)(bank % LV_USR_BANKS));
+    b[1] = (char)('1' + (int)(slot % SMP_USER_SLOTS));
+    b[2] = 0;
+    (void)max;
 }
 static uint32_t lv_smp_view_span(void)
 {
@@ -1804,24 +1816,37 @@ static void lv_fmt_seconds(char *b, int max, uint32_t samples)
 static void lv_smp_slot_cycle(void)
 {
     if (lv_rec_busy()) return;
-    lv_smp_rec_slot = (uint8_t)((lv_smp_rec_slot + 1u) % FM1_XIP_USER_SLOTS);
-    char b[24]; b[0] = 0;
-    lv_str_cat(b, sizeof b, "REC TARGET USR");
-    char t[4]; vg_itoa((int)lv_smp_rec_slot + 1, t); lv_str_cat(b, sizeof b, t);
+    lv_smp_rec_slot = (uint8_t)((lv_smp_rec_slot + 1u) % SMP_USER_SLOTS);
+    char b[24], t[4]; b[0] = 0;
+    lv_str_cat(b, sizeof b, "REC TARGET ");
+    lv_smp_bank_slot_label(t, sizeof t, lv_smp_bank, lv_smp_rec_slot);
+    lv_str_cat(b, sizeof b, t);
+    lv_toast(b);
+}
+static void lv_smp_bank_cycle(void)
+{
+    if (lv_rec_busy()) return;
+    uint8_t nb = (uint8_t)((lv_smp_bank + 1u) % LV_USR_BANKS);
+    lv_usr_bank_request(nb);
+    lv_wave_zi = -2;
+    char b[24]; b[0] = 'B'; b[1] = 'A'; b[2] = 'N'; b[3] = 'K'; b[4] = ' ';
+    b[5] = (char)('A' + nb); b[6] = 0;
     lv_toast(b);
 }
 static void lv_smp_rec_toggle(void)
 {
+    if (lv_bank_pending) { lv_toast("BANK LOADING - WAIT"); return; }
     if (lv_rec_busy()) {
         lv_rec_request_stop();
         lv_toast("STOPPING RECORDING");
         return;
     }
     lv_rec_ui_track = (uint8_t)song.sel;
-    lv_rec_start(lv_smp_rec_slot);
-    char b[32]; b[0] = 0;
-    lv_str_cat(b, sizeof b, "REC USR");
-    char t[4]; vg_itoa((int)lv_smp_rec_slot + 1, t); lv_str_cat(b, sizeof b, t);
+    lv_rec_start(lv_smp_rec_slot, lv_smp_bank);
+    char b[32], t[4]; b[0] = 0;
+    lv_str_cat(b, sizeof b, "REC ");
+    lv_smp_bank_slot_label(t, sizeof t, lv_smp_bank, lv_smp_rec_slot);
+    lv_str_cat(b, sizeof b, t);
     lv_str_cat(b, sizeof b, " - TAP STOP");
     lv_toast(b);
 }
@@ -1837,9 +1862,10 @@ static int lv_rec_ui_poll(void)
             trk[lv_rec_ui_track].p[P_E6] = 100;
             smp_ui_reset(&smp_ui[lv_rec_ui_track]);
         }
-        char b[40]; b[0] = 0;
-        lv_str_cat(b, sizeof b, "SAVED USR");
-        char t[4]; vg_itoa(slot + 1, t); lv_str_cat(b, sizeof b, t);
+        char b[40], t[4]; b[0] = 0;
+        lv_str_cat(b, sizeof b, "SAVED ");
+        lv_smp_bank_slot_label(t, sizeof t, lv_rec_last_bank(), (uint8_t)slot);
+        lv_str_cat(b, sizeof b, t);
         lv_str_cat(b, sizeof b, " ");
         lv_fmt_seconds(b, sizeof b, lv_rec_last_samples());
         lv_toast(b);
@@ -1886,17 +1912,27 @@ static void lv_draw_sampler_ui(void)
     uint32_t col = LV_KEY_RGB[0];
     vg_round(VX0, VY0, VW0, VH0, 8, UCELL);
     vg_text("SAMPLER", VX0 + 10, VY0 + 4, VG_MED, ecol, VG_LEFT);
-    vg_text(SMP_ALL_NAMES[si % SMP_NALL], VX0 + 86, VY0 + 4, VG_MED, UFG, VG_LEFT);
+    {
+        char sb[16];
+        if (si >= SMP_NSETS) lv_smp_bank_slot_label(sb, sizeof sb, lv_smp_bank, (uint8_t)((si - SMP_NSETS) % SMP_USER_SLOTS));
+        else lv_str_cpy(sb, sizeof sb, SMP_ALL_NAMES[si % SMP_NALL]);
+        vg_text(sb, VX0 + 86, VY0 + 4, VG_MED, UFG, VG_LEFT);
+    }
     vg_text(N_SMP_MODE[mode % SMP_NMODE], VX0 + VW0 - 10, VY0 + 4, VG_MED, col, VG_RIGHT);
     vg_text("DRAG / PINCH", VX0 + 10, VY0 + 22, VG_SMALL, UMUTED, VG_LEFT);
     {
-        int sx, sy, sw, sh; lv_smp_slot_rect(&sx, &sy, &sw, &sh);
+        int sx, sy, sw, sh; lv_smp_bank_rect(&sx, &sy, &sw, &sh);
         int busy = lv_rec_busy();
+        vg_round(sx, sy, sw, sh, 4, (busy || lv_bank_pending) ? USEP : UCELL2);
+        if (!busy && !lv_bank_pending) vg_frame(sx, sy, sw, sh, 1, UYELLOW);
+        char b[16]; b[0] = 'B'; b[1] = 'A'; b[2] = 'N'; b[3] = 'K'; b[4] = ' ';
+        b[5] = (char)('A' + lv_smp_bank); b[6] = 0;
+        vg_text(b, sx + sw / 2, sy + 2, VG_SMALL, (busy || lv_bank_pending) ? UMUTED : UFG, VG_CENTER);
+        lv_smp_slot_rect(&sx, &sy, &sw, &sh);
         vg_round(sx, sy, sw, sh, 4, busy ? USEP : UCELL2);
         if (!busy) vg_frame(sx, sy, sw, sh, 1, UACC);
-        char b[20]; b[0] = 0;
-        lv_str_cat(b, sizeof b, "SLOT USR");
-        char t[4]; vg_itoa((int)lv_smp_rec_slot + 1, t); lv_str_cat(b, sizeof b, t);
+        b[0] = 'S'; b[1] = 'L'; b[2] = 'O'; b[3] = 'T'; b[4] = ' ';
+        b[5] = (char)('1' + (int)lv_smp_rec_slot); b[6] = 0;
         vg_text(b, sx + sw / 2, sy + 2, VG_SMALL, busy ? UMUTED : UFG, VG_CENTER);
         int rx, ry, rw, rh; lv_smp_rec_rect(&rx, &ry, &rw, &rh);
         int recording = lv_rec_recording();
@@ -2005,11 +2041,12 @@ static void lv_draw_sampler_ui(void)
             char b[48]; b[0] = 0;
             if (!lv_rec_saw_input()) lv_str_cat(b, sizeof b, "WAITING FOR INPUT - ALLOW MIC / AUDIO INPUT");
             else {
-                lv_str_cat(b, sizeof b, lv_rec_recording() ? "REC USR" : "STOPPING USR");
-                char t[4]; vg_itoa((int)lv_smp_rec_slot + 1, t); lv_str_cat(b, sizeof b, t);
+                lv_str_cat(b, sizeof b, lv_rec_recording() ? "REC " : "STOPPING ");
+                char t[4]; lv_smp_bank_slot_label(t, sizeof t, lv_smp_bank, lv_smp_rec_slot);
+                lv_str_cat(b, sizeof b, t);
                 lv_str_cat(b, sizeof b, " ");
                 lv_fmt_seconds(b, sizeof b, cnt);
-                lv_str_cat(b, sizeof b, " / 7.2s");
+                lv_str_cat(b, sizeof b, " / 45s");
             }
             vg_text(b, wx + ww / 2, by + 1, VG_SMALL, lv_rec_saw_input() ? 0xFFFFFF : UYELLOW, VG_CENTER);
         }
@@ -2026,8 +2063,8 @@ static void lv_draw_sampler_ui(void)
                 VX0 + VW0 - 10, VY0 + 160, VG_SMALL, UDIM, VG_RIGHT);
         vg_text("DRAG TRIM / SLICE / SCRUB HANDLES · PAN BODY · PINCH ZOOM",
                 VCX, VY0 + 180, VG_SMALL, UMUTED, VG_CENTER);
-        vg_text(lv_is_chop_mode() ? "PADS PLAY SLICES 1-16 · REC: IN 1 MIC TO USR1-3"
-                                  : "PADS PLAY SLICE NOTES · REC: IN 1 MIC TO USR1-3",
+        vg_text(lv_is_chop_mode() ? "PADS PLAY SLICES 1-16 · REC: IN 1 MIC TO A1-H8"
+                                  : "PADS PLAY SLICE NOTES · REC: IN 1 MIC TO A1-H8",
                 VCX, VY0 + 198, VG_SMALL, UMUTED, VG_CENTER);
     }
 }
@@ -2678,6 +2715,44 @@ static void lv_draw_chord_page(void)
     vg_text("K1 CHRD · K2 VOIC · K3 MOOD · K4 CMPX", VX0 + 14, VY1 - 18, VG_SMALL, UMUTED, VG_LEFT);
 }
 
+/* live master oscilloscope: stacked past frames recede/fade into the dark top */
+static void lv_draw_scope(int x, int y, int w, int h, uint32_t ecol)
+{
+    vg_round(x, y, w, h, 7, UTROUGH);
+    vg_frame(x, y, w, h, 1, vg_mix(UCELL, ecol, 0.28f));
+    int32_t peak = 0;
+    for (uint32_t f = 0; f < LV_SCOPE_FRAMES; f++)
+        for (uint32_t p = 0; p < LV_SCOPE_PTS; p++) {
+            int32_t v = lv_scope_hist[f][p];
+            if (v < 0) v = -v;
+            if (v > peak) peak = v;
+        }
+    float scale = peak > 24 ? ((float)(h * 14 / 100)) / (float)peak : 0.0f;
+    int n = (int)LV_SCOPE_FRAMES;
+    int dy = (h - 58) / (n - 1);
+    if (dy < 4) dy = 4;
+    for (int age = n - 1; age >= 0; age--) {
+        float fp = (float)(n - age) / (float)n;
+        float alpha = 0.045f + 0.955f * fp * fp;
+        uint32_t col = vg_mix(UTROUGH, ecol, alpha);
+        int wf = 100 - age * 4;
+        if (wf < 55) wf = 55;
+        int ww = w * wf / 100;
+        if (ww < 20) ww = 20;
+        int xx = x + (w - ww) / 2;
+        int base_y = y + h - 36 - age * dy;
+        float shrink = 0.55f + 0.45f * fp;
+        int px = 0, py = 0;
+        for (int p = 0; p < (int)LV_SCOPE_PTS; p++) {
+            int qx = xx + (int)(((uint64_t)p * (uint32_t)(ww - 1)) / (uint32_t)(LV_SCOPE_PTS - 1u));
+            int qy = base_y - (int)((float)lv_scope_hist[age][p] * scale * shrink);
+            if (p) vg_line((float)px, (float)py, (float)qx, (float)qy, age == 0 ? 1.8f : 1.0f, col);
+            px = qx; py = qy;
+        }
+    }
+    vg_text("SCOPE", x + 7, y + 6, VG_SMALL, vg_mix(UTROUGH, ecol, 0.5f), VG_LEFT);
+}
+
 static void lv_draw_visual(void)
 {
     const int16_t *p = TSEL->p;
@@ -2758,21 +2833,8 @@ static void lv_draw_visual(void)
             lv_str_cat(b, sizeof b, "PRESET "); vg_itoa((int)TSEL->preset + 1, b + lv_str_len(b));
             vg_text(b, VX0 + 14, VY0 + 96, VG_MED, UDIM, VG_LEFT);
             vg_text("SHIFT+F3/F4: ENGINE", VX0 + 14, VY0 + 120, VG_SMALL, UMUTED, VG_LEFT);
-            if (lv_is_sampler_track()) vg_text("SAMPLER WAVEFORM: K1 next page", VX0 + 14, VY0 + 142, VG_SMALL, LV_KEY_RGB[0], VG_LEFT);
         }
-        vg_text("ENGINE 1-8", VX0 + VW0 - 176, VY0 + 10, VG_SMALL, UDIM, VG_LEFT);
-        for (int i = 0; i < 8; i++) {
-            const param_desc_t *d = track_desc(TSEL, (uint32_t)(P_E0 + i));
-            int v = TSEL->p[P_E0 + i];
-            int mn = d ? d->min : 0, mx = d ? d->max : 127;
-            float norm = mx > mn ? (float)(v - mn) / (float)(mx - mn) : 0.0f;
-            if (norm < 0) norm = 0; if (norm > 1) norm = 1;
-            int x = VX0 + VW0 - 172 + i * 20, y = VY0 + 30, w = 14, h = VH0 - 52;
-            vg_round(x, y, w, h, 4, UTROUGH);
-            int fh = (int)(norm * h + 0.5f);
-            uint32_t bc = ((int)i / 4 == (int)lv_sub) ? LV_KEY_RGB[0] : vg_mix(UBG, LV_KEY_RGB[0], 0.45f);
-            if (fh > 0) vg_round(x, y + h - fh, w, fh, 3, bc);
-        }
+        lv_draw_scope(VX0 + 220, VY0 + 14, VW0 - 230, VH0 - 28, ecol);
         break; }
     case PG_ENV:
         if (lv_sub < 2) lv_draw_env_graph();
@@ -3068,6 +3130,7 @@ static int lv_sampler_page(void) { return lv_page == PG_SOUND && lv_sub == 4 && 
 #define FO_SMP_ZOOM 170
 #define FO_SMP_REC 171
 #define FO_SMP_SLOT 172
+#define FO_SMP_BANK 173
 #define FO_ARP_CELL 200  /* 200..311: 7 x 16 lane cells */
 
 static void lv_focus_register(void)
@@ -3174,6 +3237,8 @@ static void lv_focus_register(void)
             vf_button(FO_SMP_REC, x, y, w, h);
             lv_smp_slot_rect(&x, &y, &w, &h);
             vf_button(FO_SMP_SLOT, x, y, w, h);
+            lv_smp_bank_rect(&x, &y, &w, &h);
+            vf_button(FO_SMP_BANK, x, y, w, h);
         }
     } else {
         for (int i = 0; i < (int)NPATTERNS && i < 14; i++) {
@@ -3195,6 +3260,7 @@ static void lv_focus_press(int id)
     else if (id == FO_XY_LEARN_Y) lv_xy_begin_learn(2);
     else if (id == FO_SMP_REC) lv_smp_rec_toggle();
     else if (id == FO_SMP_SLOT) lv_smp_slot_cycle();
+    else if (id == FO_SMP_BANK) lv_smp_bank_cycle();
     else if (id >= FO_TAB && id < FO_TAB + LV_NSEC) {
         if (lv_nav_open) lv_nav_choose_section(id - FO_TAB);
         else lv_section_press(id - FO_TAB);
@@ -3248,6 +3314,8 @@ static void lv_focus_press(int id)
 void vibe_on_draw(uint16_t *fb)
 {
     lv_rec_ui_poll();
+    if (lv_usr_bank_poll()) lv_wave_zi = -2;
+    lv_scope_update();
     lv_daw_sync_all();
     lv_nav_expire();
     lv_lp_poll();
@@ -3895,7 +3963,9 @@ static void lv_touch_down(int x, int y)
         if (lv_arp_cell_hit(x, y, &lane, &step)) { lv_arp_toggle(lane, step); return; }
     }
     if (lv_sampler_page()) {
-        int sx, sy, sw, sh; lv_smp_slot_rect(&sx, &sy, &sw, &sh);
+        int sx, sy, sw, sh; lv_smp_bank_rect(&sx, &sy, &sw, &sh);
+        if (x >= sx && x < sx + sw && y >= sy && y < sy + sh) { lv_smp_bank_cycle(); return; }
+        lv_smp_slot_rect(&sx, &sy, &sw, &sh);
         if (x >= sx && x < sx + sw && y >= sy && y < sy + sh) { lv_smp_slot_cycle(); return; }
         lv_smp_rec_rect(&sx, &sy, &sw, &sh);
         if (x >= sx && x < sx + sw && y >= sy && y < sy + sh) { lv_smp_rec_toggle(); return; }
