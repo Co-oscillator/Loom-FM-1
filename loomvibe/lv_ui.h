@@ -36,8 +36,8 @@
 #define MIX_MUTE_X 396
 #define MIX_SOLO_X 432
 #define MIX_BTN_W 30
-#define PAT_Y0 100
-#define PAT_RH 25
+#define PAT_Y0 102
+#define PAT_RH 23
 
 enum {
     PG_START = 0, PG_SOUND, PG_ENV, PG_LFO, PG_ARP, PG_FX, PG_SEQ,
@@ -242,7 +242,7 @@ static int lv_pat_open_at(int x, int y) { return y >= 0 && y < 18 && x >= 300 &&
 static void lv_pat_row_rect(int i, int *x, int *y, int *w, int *h)
 {
     int col = i < 7 ? 0 : 1, row = i < 7 ? i : i - 7;
-    *x = 70 + col * 206; *y = PAT_Y0 + row * PAT_RH; *w = 198; *h = 21;
+    *x = 70 + col * 206; *y = PAT_Y0 + row * PAT_RH; *w = 198; *h = 20;
 }
 
 /* left rail: 8 section buttons (2 x 4) over 8 track buttons with dropdown arrows */
@@ -457,6 +457,22 @@ static void lv_close_pat(void)
 {
     if (lv_page != PG_PAT) return;
     lv_page = lv_prev_page; lv_sub = lv_prev_sub;
+}
+static void lv_pat_load_row(int i, int close_after)
+{
+    if (i < 0) i = 0;
+    if (i >= (int)NPATTERNS) i = (int)NPATTERNS - 1;
+    lv_pat_list_sel = (uint8_t)i;
+    lv_pat_sel = (uint8_t)i;
+    if (lv_pattern_load(TSEL, (uint32_t)i)) {
+        char b[48]; b[0] = 0;
+        lv_str_cat(b, sizeof b, "LOADED ");
+        lv_str_cat(b, sizeof b, PATTERNS[i].name);
+        lv_str_cat(b, sizeof b, " → TRACK ");
+        char t[4]; vg_itoa((int)song.sel + 1, t); lv_str_cat(b, sizeof b, t);
+        lv_toast(b);
+    }
+    if (close_after) lv_close_pat();
 }
 static void lv_select_track(int t)
 {
@@ -1302,22 +1318,46 @@ static void lv_draw_seq_grid(void)
     }
 }
 
+static const char *const LV_PAT_INFO[14] = {
+    "BASS ACID LINE", "OFFBEAT BASS", "PLUCK MELODY", "LEAD PHRASE", "LONG PAD CHORDS",
+    "OFFBEAT STABS", "SPARSE BELLS", "LOW HELD BASS", "REORDERED SLICES", "8-SLICE REPEATS",
+    "16 SLICES IN ORDER", "DRUM BEAT", "C-MINOR ARP 16THS", ""
+};
 static void lv_draw_pat_list(void)
 {
-    vg_text("FACTORY PATTERNS", VX0 + 8, VY0 + 6, VG_MED, LV_KEY_RGB[5], VG_LEFT);
-    vg_text("A/DATA: select · ENTER: load", VX0 + VW0 - 8, VY0 + 9, VG_SMALL, UDIM, VG_RIGHT);
+    const engine_t *e = ENGINES[TSEL->eng_req % NENGINES];
+    uint32_t ec = TSEL->bypass ? UMUTED : lv_eng_col(lv_eng_of((int)song.sel));
+    vg_round(VX0, VY0, VW0, VH0, 8, UCELL);
+    vg_text("STEP PATTERNS", VX0 + 8, VY0 + 4, VG_MED, LV_KEY_RGB[5], VG_LEFT);
+    {
+        char b[40]; b[0] = 0;
+        lv_str_cat(b, sizeof b, "LOAD TO: TRACK ");
+        char t[4]; vg_itoa((int)song.sel + 1, t); lv_str_cat(b, sizeof b, t);
+        lv_str_cat(b, sizeof b, " · ");
+        lv_str_cat(b, sizeof b, e->name);
+        vg_text(b, VX0 + VW0 - 8, VY0 + 5, VG_SMALL, ec, VG_RIGHT);
+    }
+    vg_text("SEQUENCE ONLY — SOUND / VOICE UNCHANGED", VX0 + 8, VY0 + 22, VG_SMALL, UDIM, VG_LEFT);
+    vg_text("TAP ROW: LOAD NOW", VX0 + VW0 - 8, VY0 + 22, VG_SMALL, UACC, VG_RIGHT);
     for (int i = 0; i < (int)NPATTERNS && i < 14; i++) {
         int x, y, w, h; lv_pat_row_rect(i, &x, &y, &w, &h);
         int on = i == (int)lv_pat_list_sel;
         vg_round(x, y, w, h, 5, on ? LV_KEY_RGB[5] : UCELL);
-        char b[24]; b[0] = 0;
-        b[0] = (char)('0' + (i + 1) / 10);
+        char b[24]; b[0] = (char)('0' + (i + 1) / 10);
         b[1] = (char)('0' + (i + 1) % 10);
         b[2] = ' '; b[3] = 0;
         lv_str_cat(b, sizeof b, PATTERNS[i].name);
-        vg_text(b, x + 10, y + 3, VG_MED, on ? 0x05050A : UFG, VG_LEFT);
+        vg_text(b, x + 8, y + 2, VG_MED, on ? 0x05050A : UFG, VG_LEFT);
+        vg_text(LV_PAT_INFO[i], x + w - 7, y + 4, VG_SMALL, on ? 0x05050A : UDIM, VG_RIGHT);
     }
-    vg_text("tap again to load · F2 / RETURN: back", VCX, VY1 - 16, VG_SMALL, UDIM, VG_CENTER);
+    {
+        char b[48]; b[0] = 0;
+        lv_str_cat(b, sizeof b, "TAP ROW = LOAD INTO TRACK ");
+        char t[4]; vg_itoa((int)song.sel + 1, t); lv_str_cat(b, sizeof b, t);
+        lv_str_cat(b, sizeof b, " NOW");
+        vg_text(b, VX0 + 8, VY1 - 15, VG_SMALL, UMUTED, VG_LEFT);
+    }
+    vg_text("Pxx / F2 / RETURN: BACK", VX0 + VW0 - 8, VY1 - 15, VG_SMALL, UDIM, VG_RIGHT);
 }
 
 /* ---- sampler waveform helpers (shared by the drawing and touch code) ---- */
@@ -2664,17 +2704,7 @@ static void lv_focus_press(int id)
     } else if (id == FO_STEPTOG) {
         lv_step_toggle_cursor(song.sel, lv_drum_lane);
     } else if (id >= FO_PATROW && id < FO_PATROW + (int)NPATTERNS) {
-        int i = id - FO_PATROW;
-        if (lv_pat_list_sel == i) {
-            lv_pat_sel = (uint8_t)i;
-            if (lv_pattern_load(TSEL, (uint32_t)i)) {
-                lv_toast2("LOADED ", PATTERNS[i].name);
-                lv_close_pat();
-            }
-        } else {
-            lv_pat_list_sel = (uint8_t)i;
-            lv_pat_sel = (uint8_t)i;
-        }
+        lv_pat_load_row(id - FO_PATROW, 0);
     } else if (id == FO_MACRO_SRC) {
         lv_macro_cycle_src();
     } else if (id >= FO_MACRO_ROW && id < FO_MACRO_ROW + (int)NMACRO_DESTS) {
@@ -2906,10 +2936,7 @@ static void lv_button_event(const vibe_event *e)
     case VB_ENTER:
     case VB_DATA_PUSH:
         if (lv_page == PG_PAT) {
-            int i = lv_pat_list_sel % NPATTERNS;
-            lv_pat_sel = (uint8_t)i;
-            if (lv_pattern_load(TSEL, (uint32_t)i)) lv_toast2("LOADED ", PATTERNS[i].name);
-            lv_close_pat();
+            lv_pat_load_row((int)(lv_pat_list_sel % NPATTERNS), 1);
         } else if (lv_page == PG_SEQ) {
             lv_step_toggle_cursor(song.sel, lv_drum_lane);
         } else {
@@ -3211,19 +3238,15 @@ static void lv_touch_down(int x, int y)
         else lv_select_track(tr);
         return;
     }
-    if (lv_pat_open_at(x, y)) { lv_open_pat(); return; }
+    if (lv_pat_open_at(x, y)) {
+        if (lv_page == PG_PAT) lv_close_pat(); else lv_open_pat();
+        return;
+    }
     if (lv_page == PG_PAT) {
         for (int i = 0; i < (int)NPATTERNS && i < 14; i++) {
             int rx, ry, rw, rh; lv_pat_row_rect(i, &rx, &ry, &rw, &rh);
             if (x >= rx && x < rx + rw && y >= ry && y < ry + rh) {
-                if (lv_pat_list_sel == i) {
-                    lv_pat_sel = (uint8_t)i;
-                    if (lv_pattern_load(TSEL, (uint32_t)i)) lv_toast2("LOADED ", PATTERNS[i].name);
-                    lv_close_pat();
-                } else {
-                    lv_pat_list_sel = (uint8_t)i;
-                    lv_pat_sel = (uint8_t)i;
-                }
+                lv_pat_load_row(i, 0);              /* single tap loads immediately, list stays open to audition */
                 return;
             }
         }

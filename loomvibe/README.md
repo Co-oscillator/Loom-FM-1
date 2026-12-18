@@ -2,11 +2,14 @@
 
 **LoomVibe** (this repository, a fork of Co-oscillator/Loom FM-1) adapts the Loom groovebox to the [VIBE FM SDK](https://github.com/Vibe-FM-SDK/vibe-fm-sdk) (SDK 31, protocol 7). One `.wasm` runs in the VIBE emulator / Playground, in VIBE FM VST, and natively on the VIBE hardware family.
 
+**Version 1.6.1** fixes the PATTERNS page so it is clear and immediate: it is labelled **STEP PATTERNS** (16-step sequences for the selected track, not voices/presets), shows the target track/engine, explains that sound/voice is unchanged, and single-tapping a row loads it immediately while keeping the list open to audition.
+
 **Version 1.6** makes all 8 tracks freely assignable and adds bypass, a Loom Android black/neon palette, and a Grain Cloud performance FX with modulation:
 
 - **Every track is freely assignable** — all 8 tracks can load any of the 14 engines, including DRUM (no fixed drum track). Track numbers stay 1–8, coloured by the loaded engine; track 8 simply boots with DRUM as before. Engine memory (FM6/PHYS/DRUM/SAMPLE/etc.), sidechain triggers, macro/mod destinations and the shared 16-voice budget now cover all 8 tracks.
 - **Track BYPASS** — the TRACK modal has a BYPASS button. A bypassed track is greyed out in the rail, mixer and start page; it is completely off: its voices/inserts/sends/FX tails/sequencer/arp are skipped and new notes to it are ignored (frees the shared voices and CPU for the other tracks/FX). Saved with the state.
 - **Black & neon theme** — backgrounds moved to near-black (`#030306` / `#0B0A13`) and saturated Loom Android-style neon accents (cyan `#00E5FF`, fuchsia `#FF00FF`/`#FF2BD6`, lime `#39FF14`, gold `#FFD700`, red `#FF3B30`, electric blue `#2979FF`, violet `#B388FF`), engine colours follow the Loom Android engine palette.
+- **Pattern list clarity (1.6.1)** — rows now show a short description (BASS ACID LINE, DRUM BEAT, etc.), the selected target track/engine, a clear “SEQUENCE ONLY — SOUND / VOICE UNCHANGED” note, and single-tap immediate loading without leaving the list.
 - **GRAIN CLOUD performance FX** — a pool of up to 24 short triangle-windowed grains reads scattered positions of the recent master signal, with random micro-pitch and stereo pan, live recording into a 4096-frame history, and K4 DEPTH as wet share + base density (the K4 card relabels **GRAIN** while active).
 - **Performance FX modulation** — a slow free-running motion LFO plus **pad velocity** and **MIDI aftertouch** modulate the performance FX: filter cutoff (LPF/HPF/K1), grain number/scatter in Grain Cloud, and the FLANGER/PHASER sweep rate. (The SDK's VIBE pads deliver velocity on press 0–1; they have no per-pad pressure/aftertouch stream. Channel/poly aftertouch from MIDI is received through `VIBE_EV_MIDI`.)
 - **LIVE FX modal pad map** updated for 15 effects: FX bank pads 1–15 = RPT 1/8…ECHO THR, GRAIN; pad 16 = MUTE bank; header **OFF** button clears all latches. Mute bank pads 1–8 = track mutes, pad 16 = back to FX.
@@ -84,7 +87,7 @@ python3 tools/emulator.py            # http://127.0.0.1:8766 → choose LOOMVIBE
 node tools/wasmtest.mjs build/loomvibe.wasm script.json out/
 ```
 
-Verified during v1.6:
+Verified during v1.6 / v1.6.1:
 
 - `vibe-check`: **PASSED** (format, imports, shared memory, two flows, HOME, touch tabs, knob rings, button events, 60 s fuzz with no crash/NaN, real-time rules, storage restart, MIDI out, 9 Editor cards / 8 tab colours, icon).
 - Audio tested at 44.1/48/96 kHz; all 8 boot tracks play together; free engine assignment (e.g. track 1 → DRUM, track 8 → ANALOG) works with audio; bypassed tracks are silent/greyed and skipped; Grain Cloud changes audio with modulation, no NaN; all 9 SAMPLE modes + multi-lane arp still verified.
@@ -111,7 +114,7 @@ Short labels: **MIX · PAT · PREV · NEXT · SAVE · GLOB** (SHIFT: `MIX PAT EN
 | Soft key | Action |
 |---|---|
 | **F1 MIX** | Open MIXER; press again to toggle **LEVELS ↔ FX LEVELS** (label becomes `M-FX` on the FX page). Hold F1 opens MIX FX directly. RETURN leaves MIX. Bypassed tracks are greyed in both views. |
-| **F2 PAT** | Open/close the factory pattern list (A/DATA scroll, ENTER/tap-again loads; long F2 also opens) |
+| **F2 PAT** | Open/close the step-pattern list (single-tap row = load immediately into selected track; A/DATA + ENTER loads & closes; long F2 also opens) |
 | **F3 PREV / F4 NEXT** | Previous/next sound preset of the selected track; **SHIFT** = previous/next engine; **HOLD** cycles engine |
 | **F5 SAVE / SHIFT+F5 LOAD** | Save/load full state (`loomvibe.sav`); hold F5 loads state |
 | **F6 GLOBAL** | Open GLOBAL; press again to cycle TEMPO · SYS; hold F6 opens SYS |
@@ -142,7 +145,7 @@ Short labels: **MIX · PAT · PREV · NEXT · SAVE · GLOB** (SHIFT: `MIX PAT EN
 - **SEQ**: GRID 4×16 melodic / 8×16 drum lane grid; TRACK LEN/DIV/SWING/GATE; pads toggle steps; FOCUS/step toggle click.
 - **MIX**: LEVELS (bars/meters/M/S) and **FX LEVELS** (4 send bars per track; K1–K4 edit selected track; tap bars). RETURN leaves MIX.
 - **GLOBAL**: TEMPO (BPM/SWING/MASTER/TUNE) and SYS (click/count-in/route/clock; hold F6 opens SYS).
-- **PATTERNS**: 13 factory patterns.
+- **PATTERNS (F2)**: 13 factory **step patterns** — 16-step note/hit sequences for the selected track (ACID, OFFBEAT, MELODY, LEAD, PAD, KEYS, BELL, SUB, CHOP, STUTTER, SLICES, BEAT, ARP). They change the sequencer steps only, **not** the engine/preset/voice. Single-tap a row to load it immediately into the track shown in the header (`LOAD TO: TRACK n · ENGINE`) and keep the list open to audition; Pxx/F2/RETURN closes; A/DATA scroll + ENTER loads and closes.
 
 ### Keys, pads, extras
 - Extra encoders `VE_X1`…`X4` shortcut cards 1–4; faders 0–7 set track levels; X5/X6 solo/mute on MIX.
