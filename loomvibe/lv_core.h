@@ -27,6 +27,7 @@ static void lv_str_cpy(char *d, int max, const char *s)
     d[i] = 0;
 }
 static const char *lv_itoa_s(int v, char *b) { return vg_itoa(v, b); }
+static int16_t lv_mfilter;   /* v1.10: master output filter base -100..+100 (0 bypass, <0 LPF, >0 HPF) */
 
 /* ---- engine setup (mirrors felucca_init without the FM-1 UI/HAL) ---- */
 static int lv_param_kept(uint32_t i)
@@ -338,6 +339,7 @@ static void lv_engine_boot(void)
     song.master_q12 = 4096;
     song.sc[0] = 48; song.sc[1] = 1; song.sc[2] = 64; song.sc[3] = 0;
     click_mode = 0; click_lvl = 1; cin_bars = 0;
+    lv_mfilter = 0;
     fm1_in.notes = 0; fm1_in.buttons = 0;
     ctl_surface = 0;
     panic_req = 0; transport_req = 0;
@@ -384,6 +386,29 @@ static int lv_pattern_load(track_t *t, uint32_t n)
     t->p[P_SLEN] = 16;
     lv_q_panic(1u << (uint32_t)(t - trk));
     return 1;
+}
+
+/* ---- master output filter macro contribution (v1.10) ----
+ * Macros 1-4 destination MACRO_DEST_MFILTER add a bipolar sweep around the macro's centre value
+ * (64 = bypass, below = lowpass, above = highpass); the base filter value is lv_mfilter. */
+static int32_t lv_mfilter_macro_off(void)
+{
+    int32_t off = 0;
+    for (uint32_t m = 0; m < NMACRO_LIVE && m < NMACROS; m++) {
+        const macro_t *mc = &loom_macros[m];
+        if (mc->src != MS_KNOB) continue;
+        int32_t sx = (int32_t)mc->val * 258 - 16384;
+        for (uint32_t d = 0; d < NMACRO_LIVE_DESTS && d < NMACRO_DESTS; d++) {
+            const macro_dest_t *dst = &mc->dest[d];
+            if (dst->dest != MACRO_DEST_MFILTER || !dst->amt) continue;
+            off += (int32_t)(((int64_t)sx * (int32_t)dst->amt * 100) / (16384 * 63));
+        }
+    }
+    return off;
+}
+static int32_t lv_mfilter_effective(void)
+{
+    return lv_clamp((int32_t)lv_mfilter + lv_mfilter_macro_off(), -100, 100);
 }
 
 /* ---- live performance FX macros (perform.c perf_k) and Patch macro helpers ---- */
@@ -641,7 +666,7 @@ static int lv_rec_poll(void)
 /* X/Y pad learned parameter binding (any knob parameter, not only DAW params) */
 enum {
     LVXY_NONE = 0, LVXY_TRACK, LVXY_GLOBAL, LVXY_SC, LVXY_MASTER, LVXY_CLICK, LVXY_COUNTIN,
-    LVXY_MACRO_VAL, LVXY_PERF_K, LVXY_SMP_SLICES, LVXY_SMP_SCRUB, LVXY_ARP_STRUM
+    LVXY_MACRO_VAL, LVXY_PERF_K, LVXY_SMP_SLICES, LVXY_SMP_SCRUB, LVXY_ARP_STRUM, LVXY_MFILTER
 };
 typedef struct { int16_t kind, trk, id; } lv_xy_bind_t;
 static lv_xy_bind_t lv_xy_bind[2];
@@ -686,6 +711,7 @@ static void lv_store_save(void)
     lv_save.solo = lv_solo_mask; lv_save.arm = lv_arm_mask;
     lv_save.click_mode_v = click_mode; lv_save.click_lvl_v = click_lvl; lv_save.cin_bars_v = cin_bars;
     lv_save.rsv[2] = lv_smp_bank;
+    lv_save.rsv[3] = (uint8_t)(int8_t)lv_clamp((int)lv_mfilter, -100, 100);
     for (uint32_t k = 0; k < NTRK; k++) {
         lv_save_trk_t *st = &lv_save.t[k];
         track_t *t = &trk[k];
@@ -795,7 +821,7 @@ static int lv_store_load(int boot)
             for (uint32_t d = 0; d < NMACRO_DESTS; d++) {
                 macro_dest_t *dc = &loom_macros[m].dest[d];
                 dc->trk = (uint8_t)clamp(dc->trk, 0, NTRK - 1);
-                dc->dest = (uint8_t)clamp(dc->dest, 0, 14);
+                dc->dest = (uint8_t)clamp(dc->dest, 0, MACRO_DEST_MFILTER);
                 dc->amt = (int8_t)clamp(dc->amt, -64, 63);
             }
         }
@@ -823,10 +849,12 @@ static int lv_store_load(int boot)
     } else {
         smp_ui_init_all();
     }
+    lv_mfilter = 0;
     if (is_v7) {
         lv_xy_bind[0] = lv_save.xy[0];
         lv_xy_bind[1] = lv_save.xy[1];
         lv_smp_bank = lv_save.rsv[2] < LV_USR_BANKS ? lv_save.rsv[2] : 0u;   /* v1.8: bank in reserved byte (0 = bank A for v1.7 saves) */
+        lv_mfilter = (int16_t)lv_clamp((int)(int8_t)lv_save.rsv[3], -100, 100);   /* v1.10: master filter */
     } else {
         lv_xy_bind[0] = lv_xy_bind[1] = (lv_xy_bind_t){0, 0, 0};
         lv_smp_bank = 0;
@@ -944,12 +972,63 @@ static void lv_scope_update(void)
     }
 }
 
+/* v1.10 master output lowpass/highpass sweep: processed after the master chain and click, before the scope/output.
+ * Uses the engine's ZDF SVF table (perform.c); 0 = bypass and bit-identical. */
+static struct {
+    int32_t lc, hc, la, ha;
+    int32_t lz[4], hz[4];
+    int16_t lk[3], hk[3];
+} lv_mf = { .lc = (63 << 8) };
+static void lv_master_filter_block(int32_t *buf, uint32_t n)
+{
+    int32_t v = lv_mfilter_effective();
+    int32_t lt = PF_TOP, ht = 0;
+    if (v < 0) lt = PF_TOP + (v * (PF_TOP - PF_LOW)) / 100;
+    else if (v > 0) ht = (v * (PF_TOP - PF_LOW)) / 100;
+    lv_mf.lc += lv_clamp(lt - lv_mf.lc, -192, 192);
+    lv_mf.hc += lv_clamp(ht - lv_mf.hc, -192, 192);
+    int32_t lon = (v < 0 || lv_mf.lc < PF_TOP) ? 32768 : 0;
+    int32_t hon = (v > 0 || lv_mf.hc > 0) ? 32768 : 0;
+    lv_mf.la += lv_clamp(lon - lv_mf.la, -SL_SLOPE, SL_SLOPE);
+    lv_mf.ha += lv_clamp(hon - lv_mf.ha, -SL_SLOPE, SL_SLOPE);
+    if (!lv_mf.la && !lv_mf.ha) {
+        lv_mf.lz[0] = lv_mf.lz[1] = lv_mf.lz[2] = lv_mf.lz[3] = 0;
+        lv_mf.hz[0] = lv_mf.hz[1] = lv_mf.hz[2] = lv_mf.hz[3] = 0;
+        return;
+    }
+    int32_t li = lv_mf.lc >> 8, lf = lv_mf.lc & 255, hi = lv_mf.hc >> 8, hf = lv_mf.hc & 255;
+    if (li > 63) li = 63;
+    if (hi > 63) hi = 63;
+    for (int k = 0; k < 3; k++) {
+        lv_mf.lk[k] = (int16_t)(PF_SVF[li][k] + (((PF_SVF[li < 63 ? li + 1 : 63][k] - PF_SVF[li][k]) * lf) >> 8));
+        lv_mf.hk[k] = (int16_t)(PF_SVF[hi][k] + (((PF_SVF[hi < 63 ? hi + 1 : 63][k] - PF_SVF[hi][k]) * hf) >> 8));
+    }
+    for (uint32_t i = 0; i < n; i++) {
+        int32_t l = buf[2u * i], r = buf[2u * i + 1u];
+        if (lv_mf.la) {
+            int32_t fl = pf_svf(lv_clamp(l >> 2, -32767, 32767), &lv_mf.lz[0], lv_mf.lk, 0) << 2;
+            int32_t fr = pf_svf(lv_clamp(r >> 2, -32767, 32767), &lv_mf.lz[2], lv_mf.lk, 0) << 2;
+            l = pf_mix(l, fl, lv_mf.la);
+            r = pf_mix(r, fr, lv_mf.la);
+        }
+        if (lv_mf.ha) {
+            int32_t fl = pf_svf(lv_clamp(l >> 2, -32767, 32767), &lv_mf.hz[0], lv_mf.hk, 1) << 2;
+            int32_t fr = pf_svf(lv_clamp(r >> 2, -32767, 32767), &lv_mf.hz[2], lv_mf.hk, 1) << 2;
+            l = pf_mix(l, fl, lv_mf.ha);
+            r = pf_mix(r, fr, lv_mf.ha);
+        }
+        buf[2u * i] = l;
+        buf[2u * i + 1u] = r;
+    }
+}
+
 static void lv_render_block(void)
 {
     lv_process_queue();
     lv_strum_tick(CTL);
     mix_block(lv_mix32, CTL);
     click_render(lv_mix32, CTL);
+    lv_master_filter_block(lv_mix32, CTL);
     uint32_t sw = lv_scope_wr;
     for (uint32_t i = 0; i < CTL; i++) {
         int32_t l = lv_mix32[2u * i], r = lv_mix32[2u * i + 1u];

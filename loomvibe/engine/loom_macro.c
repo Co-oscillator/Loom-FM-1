@@ -51,13 +51,13 @@ void macro_sync_from_tracks(void)
         mc->val = (uint8_t)clamp(t->p[P_M1DST], 0, 127);
         mc->dest[0].amt = (int8_t)clamp(t->p[P_M1AMT], -64, 63);
         mc->dest[0].trk = (uint8_t)clamp(t->p[P_M2SRC], 0, NTRK - 1);
-        mc->dest[0].dest = (uint8_t)clamp(t->p[P_M2DST], 0, 14);
+        mc->dest[0].dest = (uint8_t)clamp(t->p[P_M2DST], 0, MACRO_DEST_MFILTER);
         mc->dest[1].amt = (int8_t)clamp(t->p[P_M2AMT], -64, 63);
         mc->dest[1].trk = (uint8_t)clamp(t->p[P_M3SRC], 0, NTRK - 1);
-        mc->dest[1].dest = (uint8_t)clamp(t->p[P_M3DST], 0, 14);
+        mc->dest[1].dest = (uint8_t)clamp(t->p[P_M3DST], 0, MACRO_DEST_MFILTER);
         mc->dest[2].amt = (int8_t)clamp(t->p[P_M3AMT], -64, 63);
         mc->dest[2].trk = (uint8_t)clamp(t->p[P_M4SRC], 0, NTRK - 1);
-        mc->dest[2].dest = (uint8_t)clamp(t->p[P_M4DST], 0, 14);
+        mc->dest[2].dest = (uint8_t)clamp(t->p[P_M4DST], 0, MACRO_DEST_MFILTER);
     }
 }
 
@@ -73,6 +73,7 @@ const char *macro_dest_name(uint8_t trk_idx, uint8_t dest_id)
         "OFF", "PITCH", "CUT", "AMP", "PAN", "DLY", "REV"
     };
     if (dest_id == 0) return "OFF";
+    if (dest_id == MACRO_DEST_MFILTER) return "M.FILTER";
     if (dest_id <= 6) return COMMON[dest_id];
     if (dest_id >= 7 && dest_id <= 14) {
         uint8_t ep = dest_id - 7;

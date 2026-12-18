@@ -54,7 +54,7 @@ static uint8_t lv_pat_sel, lv_pat_list_sel;
 #define LV_PATCH_MACROS 4
 #define LV_PATCH_DESTS 2
 #define LV_MACRO_CAT_PER_TRK 14u
-#define LV_MACRO_CAT_N (1u + (uint32_t)NTRK * LV_MACRO_CAT_PER_TRK)
+#define LV_MACRO_CAT_N (1u + (uint32_t)NTRK * LV_MACRO_CAT_PER_TRK + 1u)
 static uint8_t lv_patch_edit = 0;   /* PATCH overview (K1-K4 = macro 1-4 values) or edit view */
 static uint8_t lv_macro_edit = 0;   /* macro 0..3 open in the PATCH edit view */
 static uint8_t lv_macro_line = 0;   /* focused destination slot 0..1 in the edit view */
@@ -106,6 +106,7 @@ static const char *const LV_HELP[] = {
     "K1-K6", "SOUND ENV LFO ARP FX SEQ; again: next sub-page; HOLD: TRACK/ENV SYNC/LFO SYNC/CHORD/LIVE FX/PAT",
     "RAIL", "left border: 8 sections + 8 tracks; tap track number selects, tap arrow opens VOL/PAN/ENGINE/MUTE/SOLO",
     "PATCH", "PCH on the left rail: K1-K4 are macros 1-4; tap a destination to edit 2 dests from one track-coloured list",
+    "M.FILTER", "GLOBAL > MASTER K1: master lowpass/highpass sweep on the final output (left LP, right HP, 0 bypass); bind with X/Y LEARN or PATCH macro destination",
     "BYPASS", "TRACK modal: completely turns the track off (greyed) and frees voices/FX CPU",
     "LIVE FX", "LIV or hold FX: pad modal mirrors the 16 pads; pads 1-15 = FX incl. GRAIN, pad 16 bank, OFF resets; mutes on bank 2",
     "FX MOD", "motion LFO + pad velocity / MIDI aftertouch modulate filter, grain number/scatter and flanger/phaser rate",
@@ -213,7 +214,7 @@ static int lv_sub_count(void)
     case PG_PATCH: return 1;
     case PG_PERF: return 1;
     case PG_MIX: return 2;
-    case PG_GLOBAL: return 2;
+    case PG_GLOBAL: return 3;
     default: return 1;
     }
 }
@@ -225,7 +226,7 @@ static const char *lv_sub_title(int i)
     static const char *const FX_T[8] = {"FX", "SLICER", "INSERT", "INS 2", "TAPE", "REVERB", "CHORUS", "SIDE"};
     static const char *const SEQ_T[2] = {"GRID", "TRACK"};
     static const char *const MIX_T[2] = {"LEVELS", "FX LEVELS"};
-    static const char *const GLO_T[2] = {"TEMPO", "SYS"};
+    static const char *const GLO_T[3] = {"TEMPO", "SYS", "MASTER"};
     if (lv_page == PG_SOUND) {
         if (i == 2) return "VOICE";
         if (i == 3) return "OUTPUT";
@@ -242,7 +243,7 @@ static const char *lv_sub_title(int i)
     case PG_SEQ: return SEQ_T[i % 2];
     case PG_MIX: return MIX_T[i & 1];
     case PG_PATCH: return "MACROS";
-    case PG_GLOBAL: return GLO_T[i & 1];
+    case PG_GLOBAL: return GLO_T[i % 3];
     default: return "";
     }
 }
@@ -299,11 +300,13 @@ static macro_t *lv_patch_macro(int m) { return &loom_macros[(uint32_t)(m % LV_PA
 static uint32_t lv_macro_cat_index(uint8_t trk, uint8_t dest)
 {
     if (!dest) return 0u;
+    if (dest == MACRO_DEST_MFILTER) return LV_MACRO_CAT_N - 1u;
     if (dest > LV_MACRO_CAT_PER_TRK) dest = (uint8_t)LV_MACRO_CAT_PER_TRK;
     return 1u + (uint32_t)(trk % NTRK) * LV_MACRO_CAT_PER_TRK + (uint32_t)(dest - 1u);
 }
 static void lv_macro_cat_unpack(uint32_t idx, uint8_t *trk, uint8_t *dest)
 {
+    if (idx >= LV_MACRO_CAT_N - 1u) { *trk = 0; *dest = (uint8_t)MACRO_DEST_MFILTER; return; }
     if (!idx) { *trk = 0; *dest = 0; return; }
     idx--;
     *trk = (uint8_t)((idx / LV_MACRO_CAT_PER_TRK) % (uint32_t)NTRK);
@@ -626,7 +629,7 @@ enum {
     KK_TRACK = 1, KK_GLOBAL, KK_SC, KK_MASTER, KK_CLICK, KK_COUNTIN,
     KK_STEP_NOTE, KK_STEP_VEL, KK_STEP_CHANCE, KK_STEP_RATCH, KK_STEP_NUDGE,
     KK_MACRO_VAL, KK_MACRO_DEST, KK_MACRO_AMT, KK_PERF_K,
-    KK_SMP_SLICES, KK_SMP_SCRUB
+    KK_SMP_SLICES, KK_SMP_SCRUB, KK_MFILTER
 };
 static uint32_t lv_smp_part(void)
 {
@@ -753,6 +756,17 @@ static void lv_knob_custom(lv_knob_t *k, int kind, int arg)
         int v = lv_clamp(cin_bars, 0, 2);
         lv_str_cpy(k->value, sizeof k->value, NM[v]);
         k->min = 0; k->max = 2; k->val = v; k->norm = v / 2.0f;
+    } else if (kind == KK_MFILTER) {
+        k->label = "M.FILTER";
+        int v = lv_clamp((int)lv_mfilter, -100, 100);
+        if (v == 0) lv_str_cpy(k->value, sizeof k->value, "THRU");
+        else {
+            if (v > 0) { k->value[0] = '+'; vg_itoa(v, k->value + 1); }
+            else { k->value[0] = '-'; vg_itoa(-v, k->value + 1); }
+            lv_str_cat(k->value, sizeof k->value, "%");
+        }
+        k->min = -100; k->max = 100; k->val = v;
+        k->norm = (v + 100) / 200.0f; k->bipolar = 1;
     } else if (kind == KK_MACRO_VAL) {
         int m = lv_clamp(arg, 0, LV_PATCH_MACROS - 1);
         static const char *const ML[LV_PATCH_MACROS] = {"MACRO 1", "MACRO 2", "MACRO 3", "MACRO 4"};
@@ -769,13 +783,20 @@ static void lv_knob_custom(lv_knob_t *k, int kind, int arg)
         dl[slot][0] = 0;
         lv_str_cat(dl[slot], sizeof dl[slot], slot ? "D2 " : "D1 ");
         if (dst->dest) {
-            lv_str_cat(dl[slot], sizeof dl[slot], macro_trk_name(dst->trk));
-            lv_str_cat(dl[slot], sizeof dl[slot], " ");
-            lv_str_cat(dl[slot], sizeof dl[slot], lv_eng_short(lv_eng_of(dst->trk)));
-        } else lv_str_cat(dl[slot], sizeof dl[slot], "OFF");
+            if (dst->dest == MACRO_DEST_MFILTER) {
+                lv_str_cat(dl[slot], sizeof dl[slot], "MASTER");
+                lv_str_cpy(k->value, sizeof k->value, "FILTER");
+            } else {
+                lv_str_cat(dl[slot], sizeof dl[slot], macro_trk_name(dst->trk));
+                lv_str_cat(dl[slot], sizeof dl[slot], " ");
+                lv_str_cat(dl[slot], sizeof dl[slot], lv_eng_short(lv_eng_of(dst->trk)));
+                lv_str_cpy(k->value, sizeof k->value, macro_dest_name(dst->trk, dst->dest));
+            }
+        } else {
+            lv_str_cat(dl[slot], sizeof dl[slot], "OFF");
+            lv_str_cpy(k->value, sizeof k->value, "OFF");
+        }
         k->label = dl[slot];
-        if (dst->dest) lv_str_cpy(k->value, sizeof k->value, macro_dest_name(dst->trk, dst->dest));
-        else lv_str_cpy(k->value, sizeof k->value, "OFF");
         uint32_t sel = lv_macro_dest_sel(dst);
         k->min = 0; k->max = (int)LV_MACRO_CAT_N - 1; k->val = (int)sel;
         k->norm = (float)sel / (float)(LV_MACRO_CAT_N - 1u);
@@ -955,11 +976,16 @@ static void lv_get_knobs(lv_knob_t k[4])
             lv_knob_param(&k[1], KK_GLOBAL, G_SWING);
             lv_knob_custom(&k[2], KK_MASTER, 0);
             lv_knob_param(&k[3], KK_GLOBAL, G_TUNE);
-        } else {
+        } else if (lv_sub == 1) {
             lv_knob_custom(&k[0], KK_CLICK, 0);
             lv_knob_custom(&k[1], KK_COUNTIN, 0);
             lv_knob_param(&k[2], KK_GLOBAL, G_ROUTE);
             lv_knob_param(&k[3], KK_GLOBAL, G_CLOCK);
+        } else {
+            lv_knob_custom(&k[0], KK_MFILTER, 0);
+            lv_knob_custom(&k[1], KK_MASTER, 0);
+            lv_knob_param(&k[2], KK_GLOBAL, G_TUNE);
+            lv_knob_param(&k[3], KK_GLOBAL, G_SWING);
         }
         break;
     default: break;
@@ -1003,6 +1029,9 @@ static void lv_knob_set_value(int i, int v)
     case KK_MASTER:
         v = lv_clamp(v, 0, 100);
         song.master_q12 = (uint32_t)((v * 4096 + 50) / 100);
+        break;
+    case KK_MFILTER:
+        lv_mfilter = (int16_t)lv_clamp(v, -100, 100);
         break;
     case KK_CLICK: click_mode = (uint8_t)lv_clamp(v, 0, 2); break;
     case KK_COUNTIN: cin_bars = (uint8_t)lv_clamp(v, 0, 2); break;
@@ -1081,6 +1110,7 @@ static void lv_knob_turn(int i, int steps)
         }
         break;
     case KK_MASTER: nv = q->val + steps * 2; break;
+    case KK_MFILTER: nv = q->val + steps * (lv_shift ? 1 : 4); break;
     case KK_CLICK: nv = (q->val + (steps > 0 ? 1 : -1) + 3) % 3; break;
     case KK_COUNTIN: nv = (q->val + (steps > 0 ? 1 : -1) + 3) % 3; break;
     case KK_STEP_NOTE: nv = q->val + steps; break;
@@ -1111,6 +1141,7 @@ static void lv_knob_reset(int i)
     lv_knob_t *q = &k[i];
     if ((q->kind == KK_TRACK || q->kind == KK_GLOBAL || q->kind == KK_SC) && q->desc) lv_knob_set_value(i, q->desc->def);
     else if (q->kind == KK_MASTER) lv_knob_set_value(i, 100);
+    else if (q->kind == KK_MFILTER) lv_knob_set_value(i, 0);
     else if (q->kind == KK_CLICK || q->kind == KK_COUNTIN) lv_knob_set_value(i, 0);
     else if (q->kind == KK_STEP_NOTE) lv_knob_set_value(i, 60);
     else if (q->kind == KK_STEP_VEL) lv_knob_set_value(i, 96);
@@ -1148,13 +1179,13 @@ static void lv_xy_learn_y_rect(int *x, int *y, int *w, int *h)
 }
 static int lv_xy_valid(const lv_xy_bind_t *b)
 {
-    if (!b || b->kind <= LVXY_NONE || b->kind > LVXY_ARP_STRUM) return 0;
+    if (!b || b->kind <= LVXY_NONE || b->kind > LVXY_MFILTER) return 0;
     switch (b->kind) {
     case LVXY_TRACK: return b->trk >= 0 && b->trk < NTRK && b->id >= 0 && b->id < P_COUNT &&
                              track_desc(&trk[b->trk], (uint32_t)b->id) != 0;
     case LVXY_GLOBAL: return b->id >= 0 && b->id < G_COUNT;
     case LVXY_SC: return b->id >= 0 && b->id < 4;
-    case LVXY_MASTER: case LVXY_CLICK: case LVXY_COUNTIN: return 1;
+    case LVXY_MASTER: case LVXY_CLICK: case LVXY_COUNTIN: case LVXY_MFILTER: return 1;
     case LVXY_MACRO_VAL: return b->id >= 0 && b->id < NMACROS;
     case LVXY_PERF_K: return b->id >= 0 && b->id < 4;
     case LVXY_SMP_SLICES: case LVXY_SMP_SCRUB: case LVXY_ARP_STRUM:
@@ -1180,6 +1211,7 @@ static int lv_xy_range(const lv_xy_bind_t *b, float *mn, float *mx)
     if (d) { *mn = (float)d->min; *mx = (float)d->max; return 1; }
     switch (b->kind) {
     case LVXY_MASTER: *mn = 0.0f; *mx = 100.0f; break;
+    case LVXY_MFILTER: *mn = -100.0f; *mx = 100.0f; break;
     case LVXY_CLICK: case LVXY_COUNTIN: *mn = 0.0f; *mx = 2.0f; break;
     case LVXY_MACRO_VAL: *mn = 0.0f; *mx = 127.0f; break;
     case LVXY_PERF_K: *mn = b->id == 0 ? -100.0f : 0.0f; *mx = 100.0f; break;
@@ -1197,6 +1229,7 @@ static float lv_xy_get(const lv_xy_bind_t *b)
     case LVXY_GLOBAL: return (float)song.g[b->id];
     case LVXY_SC: return (float)song.sc[b->id];
     case LVXY_MASTER: return (float)((song.master_q12 * 100u + 2048u) / 4096u);
+    case LVXY_MFILTER: return (float)lv_mfilter;
     case LVXY_CLICK: return (float)click_mode;
     case LVXY_COUNTIN: return (float)cin_bars;
     case LVXY_MACRO_VAL: return (float)loom_macros[b->id % NMACROS].val;
@@ -1232,6 +1265,7 @@ static void lv_xy_set(const lv_xy_bind_t *b, float v)
         int nv = lv_clamp(lv_round(v), 0, 100);
         song.master_q12 = (uint32_t)((nv * 4096 + 50) / 100);
         break; }
+    case LVXY_MFILTER: lv_mfilter = (int16_t)lv_clamp(lv_round(v), -100, 100); break;
     case LVXY_CLICK: click_mode = (uint8_t)lv_clamp(lv_round(v), 0, 2); break;
     case LVXY_COUNTIN: cin_bars = (uint8_t)lv_clamp(lv_round(v), 0, 2); break;
     case LVXY_MACRO_VAL:
@@ -1267,6 +1301,7 @@ static void lv_xy_bind_name(const lv_xy_bind_t *b, char *out, int max)
         lv_str_cat(out, max, d && d->label ? d->label : "PARAM");
         break;
     case LVXY_MASTER: lv_str_cat(out, max, "MASTER"); break;
+    case LVXY_MFILTER: lv_str_cat(out, max, "M.FILTER"); break;
     case LVXY_CLICK: lv_str_cat(out, max, "CLICK"); break;
     case LVXY_COUNTIN: lv_str_cat(out, max, "COUNT-IN"); break;
     case LVXY_MACRO_VAL:
@@ -1301,7 +1336,7 @@ static void lv_xy_bind_value(const lv_xy_bind_t *b, char *out, int max)
         return;
     }
     vg_itoa(lv_round(lv_xy_get(b)), out);
-    if (b->kind == LVXY_MASTER || b->kind == LVXY_SMP_SCRUB || b->kind == LVXY_ARP_STRUM)
+    if (b->kind == LVXY_MASTER || b->kind == LVXY_MFILTER || b->kind == LVXY_SMP_SCRUB || b->kind == LVXY_ARP_STRUM)
         lv_str_cat(out, max, "%");
 }
 static int lv_xy_bind_from_knob(const lv_knob_t *q, lv_xy_bind_t *b)
@@ -1313,6 +1348,7 @@ static int lv_xy_bind_from_knob(const lv_knob_t *q, lv_xy_bind_t *b)
     case KK_GLOBAL: b->kind = LVXY_GLOBAL; b->id = (int16_t)q->id; return 1;
     case KK_SC: b->kind = LVXY_SC; b->id = (int16_t)(q->id & 3u); return 1;
     case KK_MASTER: b->kind = LVXY_MASTER; return 1;
+    case KK_MFILTER: b->kind = LVXY_MFILTER; return 1;
     case KK_CLICK: b->kind = LVXY_CLICK; return 1;
     case KK_COUNTIN: b->kind = LVXY_COUNTIN; return 1;
     case KK_MACRO_VAL: b->kind = LVXY_MACRO_VAL; b->id = (int16_t)(q->id % LV_PATCH_MACROS); return 1;
@@ -2554,12 +2590,18 @@ static void lv_draw_macro_dest_row(int m, int slot, int rx, int ry, int rw, int 
         vg_text("0%", rx + rw - 5, ry + 5, VG_SMALL, UMUTED, VG_RIGHT);
         return;
     }
-    int trk = (int)(dst->trk % NTRK);
-    uint32_t ecol = lv_eng_col(lv_eng_of(trk));
+    uint32_t ecol; char tb[4]; const char *dn;
+    if (dst->dest == MACRO_DEST_MFILTER) {
+        ecol = UACC; tb[0] = 'M'; tb[1] = 'S'; tb[2] = 'T'; tb[3] = 0;
+        dn = macro_dest_name(0, MACRO_DEST_MFILTER);
+    } else {
+        int trk = (int)(dst->trk % NTRK);
+        ecol = lv_eng_col(lv_eng_of(trk));
+        tb[0] = 'T'; tb[1] = (char)('1' + trk); tb[2] = 0;
+        dn = macro_dest_name((uint8_t)trk, dst->dest);
+    }
     vg_round(rx + 26, ry + 3, 24, 15, 3, ecol);
-    char tb[3] = {'T', (char)('1' + trk), 0};
     vg_text(tb, rx + 38, ry + 4, VG_SMALL, 0x05050A, VG_CENTER);
-    const char *dn = macro_dest_name((uint8_t)trk, dst->dest);
     vg_text(dn, rx + 56, ry + 3, VG_MED, ecol, VG_LEFT);
     int pct = (int)dst->amt * 100 / 63;
     char ab[16];
@@ -2646,6 +2688,11 @@ static void lv_draw_patch(void)
         lv_macro_cat_unpack(idx, &trk, &dest);
         if (!dest) {
             vg_text("OFF", rx + 8, ry + 1, VG_SMALL, isSel ? UFG : UDIM, VG_LEFT);
+        } else if (dest == MACRO_DEST_MFILTER) {
+            vg_round(rx + 5, ry + 1, 24, 11, 2, UACC);
+            vg_text("MST", rx + 17, ry + 1, VG_SMALL, 0x05050A, VG_CENTER);
+            vg_text("ALL", rx + 33, ry + 1, VG_SMALL, isSel ? UDIM : UMUTED, VG_LEFT);
+            vg_text("MASTER FILTER", rx + 64, ry + 1, VG_SMALL, UACC, VG_LEFT);
         } else {
             uint32_t ecol = lv_eng_col(lv_eng_of(trk));
             vg_round(rx + 5, ry + 1, 24, 11, 2, ecol);
@@ -2941,6 +2988,65 @@ static void lv_draw_scope(int x, int y, int w, int h, uint32_t ecol)
     vg_text("SCOPE", x + 7, y + 6, VG_SMALL, vg_mix(UTROUGH, ecol, 0.5f), VG_LEFT);
 }
 
+static void lv_draw_master_filter(void)
+{
+    uint32_t col = UACC;
+    int v = lv_clamp((int)lv_mfilter, -100, 100);
+    int ev = (int)lv_mfilter_effective();
+    vg_round(VX0, VY0, VW0, VH0, 8, UCELL);
+    vg_text("MASTER FILTER", VX0 + 14, VY0 + 10, VG_SMALL, UDIM, VG_LEFT);
+    vg_text("FINAL OUTPUT", VX0 + VW0 - 14, VY0 + 11, VG_SMALL, UMUTED, VG_RIGHT);
+    const char *mode = ev < 0 ? "LOWPASS" : (ev > 0 ? "HIGHPASS" : "BYPASS");
+    uint32_t mcol = ev < 0 ? UACC : (ev > 0 ? UYELLOW : UMUTED);
+    vg_text(mode, VX0 + 14, VY0 + 32, VG_BIG, mcol, VG_LEFT);
+    char b[32]; b[0] = 0;
+    if (ev == 0) lv_str_cat(b, sizeof b, "0% · THRU");
+    else {
+        if (ev > 0) b[0] = '+'; else b[0] = '-';
+        vg_itoa(ev < 0 ? -ev : ev, b + 1);
+        lv_str_cat(b, sizeof b, "%");
+    }
+    vg_text(b, VX0 + 14, VY0 + 62, VG_MED, UFG, VG_LEFT);
+    if (ev != v) vg_text("MACRO / X-Y OFFSET ACTIVE", VX0 + 14, VY0 + 84, VG_SMALL, UYELLOW, VG_LEFT);
+    vg_text("TURN K1 LEFT: LOWPASS", VX0 + 14, VY0 + 108, VG_SMALL, UMUTED, VG_LEFT);
+    vg_text("TURN K1 RIGHT: HIGHPASS", VX0 + 14, VY0 + 124, VG_SMALL, UMUTED, VG_LEFT);
+    vg_text("0 = BIPOLAR BYPASS", VX0 + 14, VY0 + 140, VG_SMALL, UMUTED, VG_LEFT);
+    int gx = VX0 + 196, gy = VY0 + 30, gw = VW0 - 206, gh = 112;
+    vg_round(gx, gy, gw, gh, 6, UTROUGH);
+    int x0 = gx + 10, x1 = gx + gw - 10, ytop = gy + 18, ybot = gy + gh - 28;
+    uint32_t grid = vg_mix(UCELL, col, 0.28f);
+    vg_line((float)x0, (float)ytop, (float)x1, (float)ytop, 1.0f, grid);
+    vg_line((float)x0, (float)ybot, (float)x1, (float)ybot, 1.0f, grid);
+    int cy = (ytop + ybot) / 2;
+    vg_line((float)x0, (float)cy, (float)x1, (float)cy, 1.0f, USEP);
+    if (ev == 0) {
+        vg_line((float)x0, (float)ytop, (float)x1, (float)ytop, 2.5f, UMUTED);
+        vg_text("FLAT", gx + gw / 2, cy - 12, VG_SMALL, UMUTED, VG_CENTER);
+    } else {
+        int cf = ev < 0 ? 15 + ((ev + 100) * 70) / 100 : 15 + (ev * 70) / 100;
+        int cx = x0 + ((x1 - x0) * cf) / 100;
+        int slope = (x1 - x0) * 22 / 100;
+        if (slope < 8) slope = 8;
+        vg_line((float)cx, (float)(gy + 6), (float)cx, (float)(gy + gh - 8), 1.0f, vg_mix(UTROUGH, mcol, 0.55f));
+        if (ev < 0) {
+            int xe = cx + slope; if (xe > x1) xe = x1;
+            vg_line((float)x0, (float)ytop, (float)cx, (float)ytop, 2.5f, mcol);
+            vg_line((float)cx, (float)ytop, (float)xe, (float)ybot, 2.5f, mcol);
+            if (xe < x1) vg_line((float)xe, (float)ybot, (float)x1, (float)ybot, 2.5f, mcol);
+            vg_text("LPF", gx + 8, gy + 4, VG_SMALL, mcol, VG_LEFT);
+        } else {
+            int xs = cx - slope; if (xs < x0) xs = x0;
+            if (xs > x0) vg_line((float)x0, (float)ybot, (float)xs, (float)ybot, 2.5f, mcol);
+            vg_line((float)xs, (float)ybot, (float)cx, (float)ytop, 2.5f, mcol);
+            vg_line((float)cx, (float)ytop, (float)x1, (float)ytop, 2.5f, mcol);
+            vg_text("HPF", gx + 8, gy + 4, VG_SMALL, mcol, VG_LEFT);
+        }
+    }
+    vg_text("30Hz", gx + 8, gy + gh - 14, VG_SMALL, UMUTED, VG_LEFT);
+    vg_text("15k", gx + gw - 8, gy + gh - 14, VG_SMALL, UMUTED, VG_RIGHT);
+    vg_text("X/Y LEARN: BIND K1 · PATCH: ADD DEST M.FILTER", VCX, VY0 + 196, VG_SMALL, UMUTED, VG_CENTER);
+}
+
 static void lv_draw_visual(void)
 {
     const int16_t *p = TSEL->p;
@@ -3102,7 +3208,8 @@ static void lv_draw_visual(void)
             vg_text("BPM", VX0 + VW0 - 74, VY0 + 76, VG_MED, UDIM, VG_LEFT);
             vg_text(song.playing ? "PLAYING" : "STOPPED", VX0 + VW0 - 12, VY0 + 12, VG_MED, song.playing ? UGREEN : UMUTED, VG_RIGHT);
             vg_text(song.g[G_CLOCK] ? "CLOCK: EXT" : "CLOCK: INTERNAL", VX0 + VW0 - 12, VY0 + 130, VG_MED, UDIM, VG_RIGHT);
-        } else lv_draw_meters(k, col);
+        } else if (lv_sub == 1) lv_draw_meters(k, col);
+        else lv_draw_master_filter();
         break;
     default: break;
     }

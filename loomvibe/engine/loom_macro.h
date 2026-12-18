@@ -24,10 +24,14 @@ enum {
 
 #define NMACROS 8u
 #define NMACRO_DESTS 3u
+#define NMACRO_LIVE 4u
+#define NMACRO_LIVE_DESTS 2u
+#define MACRO_DEST_MFILTER 15u   /* v1.10: master lowpass/highpass sweep (trk ignored) */
 
 /* Macro destination:
  * trk:  0..7: T1..T8 (any engine)
- * dest: 0: OFF, 1: PITCH, 2: CUT, 3: AMP, 4: PAN, 5: DLY, 6: REV, 7..14: E0..E7 (or LN0..LN7 on DRUM-engine tracks)
+ * dest: 0: OFF, 1: PITCH, 2: CUT, 3: AMP, 4: PAN, 5: DLY, 6: REV, 7..14: E0..E7 (or LN0..LN7 on DRUM-engine tracks),
+ *       15: MACRO_DEST_MFILTER (master output filter, all tracks)
  * amt:  -64 .. +63 (-100% .. +100%)
  */
 typedef struct {

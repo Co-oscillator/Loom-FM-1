@@ -180,7 +180,7 @@ static __attribute__((noinline)) int mod_begin(track_t *t)
 
         for (d = 0; d < NMACRO_DESTS; d++) {
             const macro_dest_t *dst = &mc->dest[d];
-            if (!dst->dest || !dst->amt || dst->trk != t_idx)
+            if (!dst->dest || dst->dest > 14u || !dst->amt || dst->trk != t_idx)
                 continue;
 
             mod.on = 1;
