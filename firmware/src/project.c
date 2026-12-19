@@ -623,13 +623,21 @@ static uint32_t proj_name_get(char *d, const uint8_t *s)   /* its length */
 }
 
 /* The dedicated DRUM track's stored parameters: the rest of its P_COUNT are inert for the DRUM engine (its
- * hits are the envelope) and load at their defaults, so a captured project holds the same values a load gives. */
+ * hits are the envelope) and load at their defaults, so a captured project holds the same values a load gives.
+ * 1.8.8 (np > P_COUNT_V187) also stores its LFO / cross-track routing and destinations (16 more bytes after the
+ * old list; an older FUN10 stops at the old list, so every format before loads as before). */
 static const uint8_t PROJ_DRUM_PARAMS[] = {
     P_LEVEL, P_PAN, P_MUTE, P_DIST, P_REV, P_DLY, P_CHOR,
     P_SLEN, P_SDIV, P_SSWING, P_SGATE, P_SHUMAN,
     P_E0, P_E1, P_E2, P_E3, P_E4, P_E5, P_E6, P_E7,
     P_LN0, P_LN1, P_LN2, P_LN3, P_LN4, P_LN5, P_LN6, P_LN7,
     P_ITYPE, P_IA, P_IB, P_IC, P_IMIX
+};
+static const uint8_t PROJ_DRUM_LFO[] = {
+    P_LRATE, P_LWAVE, P_LPHASE, P_LFADE,
+    P_LD_PIT, P_LD_FLT, P_LD_SHP, P_LD_AMP,
+    P_LSYNC, P_LTRIG, P_LPOL, P_LFOTRK,
+    P_LD1DST, P_LD2DST, P_LD3DST, P_LD4DST
 };
 
 /* A stable serialized schema: first header retains FUN6's fields; at byte66
@@ -666,6 +674,10 @@ static int proj_pack(project_store_t *out, const project_t *q)
         t = 4;
         for (i = 0; i < sizeof(PROJ_DRUM_PARAMS); i++) {
             int16_t v = q->t[t].p[PROJ_DRUM_PARAMS[i]];
+            b[pos++] = (uint8_t)(clamp(v, -64, 127) + 64);
+        }
+        for (i = 0; i < sizeof(PROJ_DRUM_LFO); i++) {      /* 1.8.8: the DRUM track's LFO / routing */
+            int16_t v = q->t[t].p[PROJ_DRUM_LFO[i]];
             b[pos++] = (uint8_t)(clamp(v, -64, 127) + 64);
         }
         b[pos++] = q->t[t].engine;
@@ -705,6 +717,8 @@ static int proj_motion_ids(motion_store_t *m, uint32_t np)
     for (i = 0; i < m->count && i < MOTION_MAX; i++) {
         uint32_t id = MOTION_ID(&m->event[i]);
         if (id >= np) return 0;
+        if (np <= P_COUNT_V187 && id == P_LD_AMP)      /* 1.8.8: old 0..127 unipolar AMP -> signed AMT4 */
+            m->event[i].value = (int8_t)ld_amp_legacy(m->event[i].value);
         if (np < P_COUNT && id >= np - 8u)
             m->event[i].param = (uint8_t)((m->event[i].param & MOTION_LOCK) | (id + P_COUNT - np));
     }
@@ -782,6 +796,11 @@ static int proj_unpack(project_t *q, const uint8_t *b, uint32_t st)
                 if (b[pos] > 191u) return 0;
                 q->t[t].p[PROJ_DRUM_PARAMS[i]] = (int16_t)b[pos++] - 64;
             }
+            if (np > P_COUNT_V187)
+                for (i = 0; i < sizeof(PROJ_DRUM_LFO); i++) {
+                    if (b[pos] > 191u) return 0;
+                    q->t[t].p[PROJ_DRUM_LFO[i]] = (int16_t)b[pos++] - 64;
+                }
             q->t[t].engine = b[pos++];
             q->t[t].preset = b[pos++];
             if (q->t[t].engine >= NENGINES) q->t[t].engine = ENGI_DRUM;
@@ -968,6 +987,8 @@ static void proj_drum_normalize(project_t *p)
         int keep = 0;
         for (k = 0; k < sizeof(PROJ_DRUM_PARAMS); k++)
             keep |= PROJ_DRUM_PARAMS[k] == i;
+        for (k = 0; k < sizeof(PROJ_DRUM_LFO); k++)
+            keep |= PROJ_DRUM_LFO[k] == i;
         if (!keep)
             p->t[NPART].p[i] = param_desc_of(ENGI_DRUM, i)->def;
     }

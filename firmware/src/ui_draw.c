@@ -1433,146 +1433,168 @@ static const uint16_t LOOM_SPLASH_COLORS[6] = {
     RGB(0xFF, 0x33, 0x00)  /* 5: Orange / Red */
 };
 
+/* 1.8.8: LoomVibe 2.0-inspired woven patch-cable splash (240 x 120 top band): six rainbow warp cables and
+ * four rainbow-gradient weft cables, each a rounded neon cable with a glow, highlight, woven over/under
+ * bridges and metal-tipped patch plugs on every free end, over a soft dark halo and stars; the Loom FM-1
+ * typography and accent bar stay in the bottom band. */
+#define SP_VY0 18
+#define SP_VY1 102
+#define SP_HX0 40
+#define SP_HX1 200
+static int32_t sp_vx(uint32_t c, int32_t y)          /* vertical cable c at y (18 .. 102) */
+{
+    int32_t t = clamp((y - SP_VY0) * 32768 / (SP_VY1 - SP_VY0), 0, 32768), u8, dir, wob, flare;
+    u8 = (t >> 7) - 128;                             /* -128 .. 128 */
+    dir = (c & 1u) ? 1 : -1;
+    wob = (sine_i((uint32_t)t * 170u + c * 0x23000000u) * 3) >> 15;
+    flare = dir * ((u8 * u8) >> 12);
+    return 80 + (int32_t)c * 16 + wob + flare;
+}
+static int32_t sp_hy(uint32_t j, int32_t x)          /* horizontal cable j at x (40 .. 200) */
+{
+    int32_t t = clamp((x - SP_HX0) * 32768 / (SP_HX1 - SP_HX0), 0, 32768), u8, dir, wob, flare;
+    u8 = (t >> 7) - 128;
+    dir = (j & 1u) ? 1 : -1;
+    wob = (sine_i((uint32_t)t * 210u + j * 0x2A000000u) * 3) >> 15;
+    flare = dir * ((u8 * u8) >> 12);
+    return 36 + (int32_t)j * 18 + wob + flare;
+}
+static uint16_t sp_grad(int32_t x)                   /* six-colour rainbow along the horizontal cables */
+{
+    int32_t p = clamp((x - SP_HX0) * 5 * 256 / (SP_HX1 - SP_HX0), 0, 5 * 256 - 1), seg = p >> 8;
+    return ux_mix(LOOM_SPLASH_COLORS[seg], LOOM_SPLASH_COLORS[seg + 1], ((p & 255) * 100) >> 8);
+}
+static void sp_disc(int32_t cx, int32_t cy, int32_t r, uint16_t col)
+{
+    int32_t dy, dx;
+    for (dy = -r; dy <= r; dy++) {
+        int32_t rem = r * r - dy * dy;
+        dx = 0;
+        while ((dx + 1) * (dx + 1) <= rem)
+            dx++;
+        cv_line(cx - dx, cy + dy, cx + dx, cy + dy, col);
+    }
+}
+static void sp_plug(int32_t x, int32_t y, uint32_t dir, uint16_t col)
+{
+    const uint16_t body = RGB(27, 26, 36), body_hi = RGB(52, 50, 66), tip = RGB(201, 199, 216), white = RGB(255, 255, 255);
+    uint16_t halo = ux_mix(T_BG, col, 28), hi = ux_mix(col, white, 50);
+    if (dir < 2u) {                                  /* top / bottom vertical plug */
+        int32_t by = dir == 0u ? y - 8 : y + 2, ty = dir == 0u ? y - 13 : y + 8, cy = dir == 0u ? y - 4 : y - 1;
+        sp_disc(x, y, 4, halo);
+        cv_rrect(x - 4, by, 8, 7, 2, body, T_BG);
+        cv_rect(x - 3, by + 1, 6, 1, body_hi);
+        cv_rect(x - 2, ty, 4, 5, tip);
+        cv_rect(x - 1, ty + 1, 2, 1, white);
+        cv_rrect(x - 4, cy, 8, 5, 2, col, T_BG);
+        cv_rect(x - 2, cy + 1, 4, 1, hi);
+    } else {                                         /* left / right horizontal plug */
+        int32_t bx = dir == 2u ? x - 8 : x + 2, tx = dir == 2u ? x - 13 : x + 8, cx = dir == 2u ? x - 4 : x - 1;
+        sp_disc(x, y, 4, halo);
+        cv_rrect(bx, y - 4, 7, 8, 2, body, T_BG);
+        cv_rect(bx + 1, y - 3, 1, 6, body_hi);
+        cv_rect(tx, y - 2, 5, 4, tip);
+        cv_rect(tx + 1, y - 1, 1, 2, white);
+        cv_rrect(cx, y - 4, 5, 8, 2, col, T_BG);
+        cv_rect(cx + 1, y - 2, 1, 4, hi);
+    }
+}
 static void draw_splash(void)
 {
-    static const int16_t GX[6] = {65, 87, 109, 131, 153, 175};
-    static const int16_t GY[6] = {36, 46, 56, 66, 76, 86};
-    int i, j, p;
+    int32_t i, j, x, y, dx, dy;
+    static const uint16_t STAR_C[3] = {RGB(143, 138, 200), RGB(91, 86, 138), RGB(58, 54, 92)};
 
-    /* Band 0 (rows 0..119): the woven loom grid and wavy threads */
+    /* Band 0 (rows 0..119): halo, stars, woven neon patch cables, plugs */
     cv_begin(240, 120, T_BG);
+    sp_disc(120, 60, 57, ux_mix(T_BG, RGB(43, 35, 80), 22));
+    sp_disc(120, 60, 49, ux_mix(T_BG, RGB(30, 24, 54), 45));
+    sp_disc(120, 60, 40, ux_mix(T_BG, RGB(15, 13, 29), 70));
+    for (i = 0; i < 44; i++) {
+        uint32_t h = (uint32_t)i * 2654435761u + 17u;
+        int32_t sx, sy, sdx, sdy;
+        h ^= h >> 13; h *= 0x5BD1E995u; h ^= h >> 15;
+        sx = 4 + (int32_t)(h % 232u);
+        sy = 4 + (int32_t)((h >> 11) % 112u);
+        sdx = sx - 120; sdy = sy - 60;
+        if (sdx * sdx + sdy * sdy > 56 * 56)
+            continue;
+        cv_rect(sx, sy, (i % 9 == 0) ? 2 : 1, (i % 9 == 0) ? 2 : 1, ux_mix(T_BG, STAR_C[i % 3u], 55));
+    }
 
-    /* 1. Horizontal weft threads across x=65..175 with smooth rainbow spectrum */
-    for (j = 0; j < 6; ++j) {
-        int y = GY[j];
-        for (int x = 65; x <= 175; ++x) {
-            int x_rel = x - 65;
-            int seg = x_rel / 22;
-            if (seg > 4)
-                seg = 4;
-            int frac = ((x_rel - seg * 22) * 100) / 22;
-            uint16_t c = ux_mix(LOOM_SPLASH_COLORS[seg], LOOM_SPLASH_COLORS[seg + 1], frac);
-            cv_pset(x, y, c);
-            cv_pset(x, y + 1, c);
+    /* 1. vertical warp cables (solid neon colours): glow, body, highlight */
+    for (i = 0; i < 6; i++) {
+        uint16_t col = LOOM_SPLASH_COLORS[i], glow = ux_mix(T_BG, col, 19), hi = ux_mix(col, RGB(255, 255, 255), 58);
+        for (y = SP_VY0; y < SP_VY1; y++) {
+            int32_t x0 = sp_vx((uint32_t)i, y), x1 = sp_vx((uint32_t)i, y + 1);
+            for (dx = -3; dx <= 3; dx++)
+                cv_line(x0 + dx, y, x1 + dx, y + 1, glow);
+        }
+        for (y = SP_VY0; y < SP_VY1; y++) {
+            int32_t x0 = sp_vx((uint32_t)i, y), x1 = sp_vx((uint32_t)i, y + 1);
+            for (dx = -1; dx <= 1; dx++)
+                cv_line(x0 + dx, y, x1 + dx, y + 1, col);
+            cv_line(x0 - 1, y, x1 - 1, y + 1, hi);
         }
     }
 
-    /* 2. Vertical warp threads across y=36..87 */
-    for (i = 0; i < 6; ++i) {
-        cv_rect(GX[i], 36, 2, 52, LOOM_SPLASH_COLORS[i]);
+    /* 2. horizontal weft cables (rainbow gradient): glow, body, highlight */
+    for (j = 0; j < 4; j++) {
+        for (x = SP_HX0; x < SP_HX1; x++) {
+            int32_t y0 = sp_hy((uint32_t)j, x), y1 = sp_hy((uint32_t)j, x + 1);
+            uint16_t glow = ux_mix(T_BG, sp_grad(x), 19);
+            for (dy = -3; dy <= 3; dy++)
+                cv_line(x, y0 + dy, x + 1, y1 + dy, glow);
+        }
+        for (x = SP_HX0; x < SP_HX1; x++) {
+            int32_t y0 = sp_hy((uint32_t)j, x), y1 = sp_hy((uint32_t)j, x + 1);
+            uint16_t col = sp_grad(x), hi = ux_mix(col, RGB(255, 255, 255), 58);
+            for (dy = -1; dy <= 1; dy++)
+                cv_line(x, y0 + dy, x + 1, y1 + dy, col);
+            cv_line(x, y0 - 1, x + 1, y1 - 1, hi);
+        }
     }
 
-    /* 3. Woven over/under textile depth at intersections */
-    for (j = 0; j < 6; ++j) {
-        int y = GY[j];
-        for (i = 0; i < 6; ++i) {
-            int x = GX[i];
-            if ((i + j) & 1) {
-                /* Horizontal thread crosses OVER vertical thread */
-                for (int px = x - 1; px <= x + 2; ++px) {
-                    int x_rel = px - 65;
-                    int seg = x_rel / 22;
-                    if (seg < 0) seg = 0;
-                    if (seg > 4) seg = 4;
-                    int frac = ((x_rel - seg * 22) * 100) / 22;
-                    uint16_t c = ux_mix(LOOM_SPLASH_COLORS[seg], LOOM_SPLASH_COLORS[seg + 1], frac);
-                    cv_pset(px, y, c);
-                    cv_pset(px, y + 1, c);
-                }
-                /* Shadows on vertical thread above and below */
-                cv_pset(x, y - 1, ux_mix(LOOM_SPLASH_COLORS[i], T_BG, 35));
-                cv_pset(x + 1, y - 1, ux_mix(LOOM_SPLASH_COLORS[i], T_BG, 35));
-                cv_pset(x, y + 2, ux_mix(LOOM_SPLASH_COLORS[i], T_BG, 35));
-                cv_pset(x + 1, y + 2, ux_mix(LOOM_SPLASH_COLORS[i], T_BG, 35));
-            } else {
-                /* Vertical thread crosses OVER horizontal thread: shadows on horizontal thread */
-                cv_pset(x - 1, y, ux_mix(LOOM_SPLASH_COLORS[i], T_BG, 35));
-                cv_pset(x - 1, y + 1, ux_mix(LOOM_SPLASH_COLORS[i], T_BG, 35));
-                cv_pset(x + 2, y, ux_mix(LOOM_SPLASH_COLORS[i], T_BG, 35));
-                cv_pset(x + 2, y + 1, ux_mix(LOOM_SPLASH_COLORS[i], T_BG, 35));
+    /* 3. woven over/under: vertical bridges back over the horizontal cables on alternating crossings */
+    for (i = 0; i < 6; i++)
+        for (j = 0; j < 4; j++) {
+            uint16_t col, hi, mid;
+            int32_t bx, by, it, yy;
+            if (((i + j) & 1) == 0)
+                continue;
+            bx = 80 + i * 16; by = 36 + j * 18;
+            for (it = 0; it < 5; it++) {
+                bx = sp_vx((uint32_t)i, by);
+                by = sp_hy((uint32_t)j, bx);
+            }
+            col = LOOM_SPLASH_COLORS[i];
+            hi = ux_mix(col, RGB(255, 255, 255), 58);
+            mid = ux_mix(RGB(5, 5, 10), col, 22);
+            for (yy = by - 6; yy <= by + 6; yy++) {
+                int32_t xx = sp_vx((uint32_t)i, yy);
+                for (dx = -4; dx <= 4; dx++)
+                    cv_pset(xx + dx, yy, RGB(5, 5, 10));
+            }
+            for (yy = by - 5; yy <= by + 5; yy++) {
+                int32_t xx = sp_vx((uint32_t)i, yy);
+                for (dx = -3; dx <= 3; dx++)
+                    cv_pset(xx + dx, yy, mid);
+            }
+            for (yy = by - 4; yy <= by + 4; yy++) {
+                int32_t xx = sp_vx((uint32_t)i, yy);
+                cv_pset(xx - 1, yy, hi);
+                cv_pset(xx, yy, col);
+                cv_pset(xx + 1, yy, col);
             }
         }
-    }
 
-    /* 4. Squiggly wavy yarn ends extending outward from the grid edges */
-    /* Top yarn curves (extend upwards from y=36 to y=16) */
-    for (i = 0; i < 6; ++i) {
-        int x_val = GX[i];
-        uint16_t col = LOOM_SPLASH_COLORS[i];
-        int dir = (i < 3) ? -1 : 1;
-        int amp = 4 + (i < 3 ? i : 5 - i);
-        int prev_x = x_val, prev_y = 36;
-        for (p = 1; p <= 10; ++p) {
-            uint32_t ph = (uint32_t)p * (0x80000000u / 10u);
-            int s = (sine_i(ph) * amp) >> 15;
-            int d = (5 * p) / 10;
-            int cur_x = x_val + dir * (s + d);
-            int cur_y = 36 - (20 * p) / 10;
-            cv_line(prev_x, prev_y, cur_x, cur_y, col);
-            cv_line(prev_x + 1, prev_y, cur_x + 1, cur_y, col);
-            prev_x = cur_x;
-            prev_y = cur_y;
-        }
+    /* 4. metal-tipped patch plugs on every free cable end */
+    for (i = 0; i < 6; i++) {
+        sp_plug(sp_vx((uint32_t)i, SP_VY0), SP_VY0, 0, LOOM_SPLASH_COLORS[i]);
+        sp_plug(sp_vx((uint32_t)i, SP_VY1), SP_VY1, 1, LOOM_SPLASH_COLORS[i]);
     }
-
-    /* Bottom yarn curves (extend downwards from y=87 to y=107) */
-    for (i = 0; i < 6; ++i) {
-        int x_val = GX[i];
-        uint16_t col = LOOM_SPLASH_COLORS[i];
-        int dir = (i < 3) ? -1 : 1;
-        int amp = 4 + (i < 3 ? (2 - i) : (i - 3));
-        int prev_x = x_val, prev_y = 87;
-        for (p = 1; p <= 10; ++p) {
-            uint32_t ph = (uint32_t)p * (0x80000000u / 10u);
-            int s = (sine_i(ph) * amp) >> 15;
-            int d = (5 * p) / 10;
-            int cur_x = x_val + dir * (s + d);
-            int cur_y = 87 + (20 * p) / 10;
-            cv_line(prev_x, prev_y, cur_x, cur_y, col);
-            cv_line(prev_x + 1, prev_y, cur_x + 1, cur_y, col);
-            prev_x = cur_x;
-            prev_y = cur_y;
-        }
-    }
-
-    /* Left yarn curves (extend leftwards from x=65 to x=45) */
-    for (j = 0; j < 6; ++j) {
-        int y_val = GY[j];
-        uint16_t col = LOOM_SPLASH_COLORS[j];
-        int dir = (j < 3) ? -1 : 1;
-        int amp = 3 + (j < 3 ? j : 5 - j);
-        int prev_x = 65, prev_y = y_val;
-        for (p = 1; p <= 10; ++p) {
-            uint32_t ph = (uint32_t)p * (0x80000000u / 10u);
-            int s = (sine_i(ph) * amp) >> 15;
-            int d = (5 * p) / 10;
-            int cur_x = 65 - (20 * p) / 10;
-            int cur_y = y_val + dir * (s + d);
-            cv_line(prev_x, prev_y, cur_x, cur_y, col);
-            cv_line(prev_x, prev_y + 1, cur_x, cur_y + 1, col);
-            prev_x = cur_x;
-            prev_y = cur_y;
-        }
-    }
-
-    /* Right yarn curves (extend rightwards from x=176 to x=196) */
-    for (j = 0; j < 6; ++j) {
-        int y_val = GY[j];
-        uint16_t col = LOOM_SPLASH_COLORS[j];
-        int dir = (j < 3) ? -1 : 1;
-        int amp = 3 + (j < 3 ? (2 - j) : (j - 3));
-        int prev_x = 176, prev_y = y_val;
-        for (p = 1; p <= 10; ++p) {
-            uint32_t ph = (uint32_t)p * (0x80000000u / 10u);
-            int s = (sine_i(ph) * amp) >> 15;
-            int d = (5 * p) / 10;
-            int cur_x = 176 + (20 * p) / 10;
-            int cur_y = y_val + dir * (s + d);
-            cv_line(prev_x, prev_y, cur_x, cur_y, col);
-            cv_line(prev_x, prev_y + 1, cur_x, cur_y + 1, col);
-            prev_x = cur_x;
-            prev_y = cur_y;
-        }
+    for (j = 0; j < 4; j++) {
+        sp_plug(SP_HX0, sp_hy((uint32_t)j, SP_HX0), 2, LOOM_SPLASH_COLORS[0]);
+        sp_plug(SP_HX1, sp_hy((uint32_t)j, SP_HX1), 3, LOOM_SPLASH_COLORS[5]);
     }
     cv_blit(0, 0);
 

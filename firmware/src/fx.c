@@ -1321,6 +1321,7 @@ static void mix_part(track_t *t, uint32_t n)
     int32_t *b = part_buf;
     uint32_t i;
     mod_begin(t);                                       /* the matrix's per-block values into t->p (mod.c) */
+    lfo_block_begin(t);                                 /* the LFO's per-block destinations into t->p (voice.c) */
     spread_on = t->p[P_SPRD] > 0 && (trk_vmode(t) == V_POLY || trk_vmode(t) == V_UNISON);   /* (SPREAD, mix_spread) */
     if (track_render(t, b, n))
         t->tail = t->p[P_ITYPE] ? 64 : 16;              /* blocks of INSERT state to run out after the last voice */
@@ -1328,6 +1329,7 @@ static void mix_part(track_t *t, uint32_t n)
         slicer_track(t, 0, n);                          /* (the SLICER's step clock runs on) */
         if (t->ins_run && !t->p[P_ITYPE])
             ins_rest(t);                                /* TYPE OFF while silent: no fade-out left for the next note */
+        lfo_block_end(t);
         if (mod.on)
             mod_end(t);
         return;
@@ -1367,6 +1369,7 @@ static void mix_part(track_t *t, uint32_t n)
     }
     if (pf.thr)
         perf_throw(t, b, send_d, send_r, n);            /* perform.c: REV / ECHO THROW (1.5.1), the sends towards full */
+    lfo_block_end(t);                                   /* the LFO's per-block values back */
     if (mod.on)
         mod_end(t);                                     /* the stored values back */
 }
@@ -1375,8 +1378,11 @@ static void mix_part(track_t *t, uint32_t n)
  * Discussion #165): OUT (0, the default) what goes out, after MASTER (audio.c audio_block, before the click); MIX the
  * mix before MASTER (and before the FX layer, SPEAKER EQ and the limiter), at the level MASTER at its top gives, so its
  * size does not follow the volume. The click is in neither */
-#define SCOPE_N 512u
-static int16_t scope_buf[SCOPE_N];
+#define SCOPE_N 1024u                          /* 1.8.8: 2048 original samples (~46 ms) of every other left sample */
+#define SCOPE_WIN 512u                         /* latest ~23 ms window for the mountain-range scope (ui_graph.c) */
+#define SCOPE_FRAMES 9u
+#define SCOPE_PTS 64u
+static int16_t scope_buf[SCOPE_N] __attribute__((section(".pool")));
 static uint32_t scope_w;
 static volatile uint8_t scope_mix;
 static __attribute__((noinline)) void scope_take_mix(uint32_t n)

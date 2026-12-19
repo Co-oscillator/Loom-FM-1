@@ -126,7 +126,7 @@ static void usb_audio_out_mix(int32_t *out, uint32_t n)
 }
 #endif
 
-static void audio_block(int32_t *out, uint32_t n)       /* mix (fx.c), then Q15 -> 24 bit */
+static __attribute__((noinline)) void audio_block(int32_t *out, uint32_t n)       /* mix (fx.c), then Q15 -> 24 bit */
 {
     uint32_t i;
     mix_block(out, n);

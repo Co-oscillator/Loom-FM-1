@@ -76,6 +76,118 @@ static void track_lfo_tick(track_t *t)
     }
 }
 
+/* 1.8.8 cross-track LFO routing (LoomVibe 2.0 semantics): each track's LFO targets P_LFOTRK (0 SELF,
+ * 1 T1 .. 4 T4, 5 DRM). A target sums every source track pointed at it (each source's wave, rate, phase,
+ * fade and polarity); sources combine clamped, and with the default self routing the sum is exactly the
+ * track's own faded LFO, bit for bit as before. */
+static uint32_t track_lfo_target_idx(const track_t *s)
+{
+    int32_t v = s->p[P_LFOTRK];
+    if (v <= 0)
+        return (uint32_t)(s - trk);
+    if (v > NTRK)
+        v = NTRK;
+    return (uint32_t)(v - 1);
+}
+static int32_t track_lfo_effective(const track_t *t)
+{
+    uint32_t ti = (uint32_t)(t - trk), s;
+    int32_t sum = 0;
+    for (s = 0; s < NTRK; s++) {
+        const track_t *st = &trk[s];
+        if (track_lfo_target_idx(st) != ti)
+            continue;
+        sum += mulq15(st->lfo_val, st->lfo_fade);
+    }
+    return clamp(sum, -32768, 32767);
+}
+
+/* 1.8.8 configurable LFO destinations: P_LD1DST..P_LD4DST choose the destination, P_LD_PIT/FLT/SHP/AMP
+ * (AMT1..AMT4) the bipolar amount. PITCH/CUT/SHP/AMP are applied per voice (track_render); the other
+ * destinations modify the target track's parameter for its block (lfo_block_begin / lfo_block_end, like
+ * the modulation matrix). Destination E1..E8 is the engine's edit parameter, or the DRUM lane level. */
+static const uint8_t LD_DST_ID[4] = {P_LD1DST, P_LD2DST, P_LD3DST, P_LD4DST};
+static const uint8_t LD_AMT_ID[4] = {P_LD_PIT, P_LD_FLT, P_LD_SHP, P_LD_AMP};
+static uint32_t lfo_dest_param(const track_t *t, uint32_t d)
+{
+    switch (d) {
+    case LD_PAN: return P_PAN;
+    case LD_DUCK: return P_DIST;
+    case LD_CHO: return P_CHOR;
+    case LD_DLY: return P_DLY;
+    case LD_REV: return P_REV;
+    case LD_RATE: return P_LRATE;
+    default: break;
+    }
+    if (d >= LD_E1 && d < LD_E1 + 8u)
+        return (uint32_t)(t - trk) == 4u ? (uint32_t)P_LN0 + d - LD_E1 : (uint32_t)P_E0 + d - LD_E1;
+    return 0xFFFFu;
+}
+/* AMP destination: magnitude is the tremolo depth, the sign picks the direction (positive ducks as the LFO
+ * rises, negative as it falls); the LFO polarity makes it unipolar as before */
+static inline int32_t lfo_amp_gain(int32_t lfo, int32_t a, int32_t unipolar)
+{
+    int32_t mag = a < 0 ? -a : a, fac, u;
+    if (!mag)
+        return 32767;
+    if (mag > 64)
+        mag = 64;
+    fac = mag >= 64 ? 32767 : (mag * 32767) / 63;
+    u = unipolar ? lfo : (lfo + 32768) >> 1;
+    if (a < 0)
+        u = 32767 - u;
+    return 32767 - mulq15(clamp(u, 0, 32767), fac);
+}
+
+/* per-block LFO destinations on a target track: applied before its voices render and restored after its
+ * mix (fx.c mix_part, after mod_begin / before mod_end so the matrix and LFO offsets add) */
+#define LFO_BLK_MAX 4u
+static struct { uint8_t n, kid[LFO_BLK_MAX]; int16_t keep[LFO_BLK_MAX]; } lfob;
+static __attribute__((noinline)) void lfo_block_begin(track_t *t)
+{
+    int32_t off[LFO_BLK_MAX] = {0, 0, 0, 0};
+    const int32_t lfo = track_lfo_effective(t);
+    uint32_t k, j, n = 0;
+    for (k = 0; k < 4u; k++) {
+        int32_t a = t->p[LD_AMT_ID[k]];
+        uint32_t id;
+        const param_desc_t *pd;
+        if (!a)
+            continue;
+        id = lfo_dest_param(t, (uint32_t)t->p[LD_DST_ID[k]]);
+        if (id >= P_COUNT)
+            continue;
+        pd = track_desc(t, id);
+        if (!pd || pd->max <= pd->min)
+            continue;
+        for (j = 0; j < n && lfob.kid[j] != id; j++)
+            ;
+        if (j == n) {
+            if (n >= LFO_BLK_MAX)
+                continue;
+            lfob.kid[n] = (uint8_t)id;
+            lfob.keep[n] = t->p[id];
+            off[n] = 0;
+            n++;
+        }
+        off[j] += (((lfo * a) >> 6) * (pd->max - pd->min)) >> 15;
+    }
+    lfob.n = (uint8_t)n;
+    for (j = 0; j < n; j++) {
+        uint32_t id = lfob.kid[j];
+        const param_desc_t *pd = track_desc(t, id);
+        if (pd)
+            t->p[id] = (int16_t)clamp(lfob.keep[j] + off[j], pd->min, pd->max);
+    }
+}
+static void lfo_block_end(track_t *t)
+{
+    uint32_t j;
+    for (j = 0; j < lfob.n; j++)
+        t->p[lfob.kid[j]] = lfob.keep[j];
+    lfob.n = 0;
+}
+
 /* voices the engine may use (POLY and UNISON): its cap, else all of them */
 static uint32_t trk_nvoice(const track_t *t)
 {
@@ -652,7 +764,9 @@ static uint32_t track_render(track_t *t, int32_t *out, uint32_t n)
     const engine_t *e = ENGINES[t->engine];
     const int16_t *p = t->p;
     uint32_t i;
-    int32_t lfo = mulq15(t->lfo_val, t->lfo_fade);
+    int32_t lfo = track_lfo_effective(t);
+    int32_t ld_pit = 0, ld_cut = 0, ld_shp = 0, ld_gain = 32767;
+    int ld_amp = 0;
     /* TUNE in cents: whole 1/16 semitones in the pitch, the rest as a fine factor (no dead zone) */
     int32_t tune = song.g[G_TUNE] >= 0 ? song.g[G_TUNE] * 16 / 100 : -((-song.g[G_TUNE] * 16 + 99) / 100);
     int32_t tune_fine = (song.g[G_TUNE] * 16 - tune * 100) * 2367 / 16000;   /* rest, in 1/4096 (1 ct = 2.367) */
@@ -682,6 +796,23 @@ static uint32_t track_render(track_t *t, int32_t *out, uint32_t n)
             t->p[P_E0 + i] = t->pe_old[i];
         }
     track_lfo_tick(t);
+    for (i = 0; i < 4u; i++) {                          /* the track's voice-level LFO destinations */
+        int32_t a = p[LD_AMT_ID[i]];
+        uint32_t d;
+        if (!a)
+            continue;
+        d = (uint32_t)p[LD_DST_ID[i]];
+        if (d == LD_PITCH)
+            ld_pit += (lfo * a * 3) >> 15;
+        else if (d == LD_CUT)
+            ld_cut += (lfo * a) >> 7;
+        else if (d == LD_SHP)
+            ld_shp += (lfo * a) >> 7;
+        else if (d == LD_AMP) {
+            ld_gain = mulq15(ld_gain, lfo_amp_gain(lfo, a, p[P_LPOL]));
+            ld_amp = 1;
+        }
+    }
     esync_coef(t);                                      /* this block's envelope steps for env_tick (ENV SYNC) */
     if (e->block)                                       /* the engine's per-part work (WHEEL: bars, rotor) */
         e->block(t);
@@ -708,8 +839,8 @@ static uint32_t track_render(track_t *t, int32_t *out, uint32_t n)
                 env = e->amp(t, v, env);
             m.envq15 = e->ownenv ? 0 : env;
             m.amp1 = e->ownenv ? env : mulq15(env, v->vel * 258);
-            if (p[P_LD_AMP])
-                m.amp1 = mulq15(m.amp1, 32767 - mulq15(p[P_LPOL] ? lfo : (lfo + 32768) >> 1, p[P_LD_AMP] * 258));
+            if (ld_amp)
+                m.amp1 = mulq15(m.amp1, ld_gain);
             if (fade)                                   /* linear to 0 over the fade */
                 m.amp1 = m.amp1 * (int32_t)(t->xf - 1u) / (int32_t)XF_BLOCKS;
             m.amp0 = v->env_out;
@@ -724,16 +855,16 @@ static uint32_t track_render(track_t *t, int32_t *out, uint32_t n)
         }
         if (!env && !m.amp0 && v->stage == 2 && !e->sampled)
             continue;                                   /* held at a silent sustain (SUS 0): nothing to render */
-        pitch = v->pitch_cur + tune + bend16 + ((lfo * p[P_LD_PIT] * 3) >> 15) + ((m.envq15 * p[P_ED_PIT] * 3) >> 15);
+        pitch = v->pitch_cur + tune + bend16 + ld_pit + ((m.envq15 * p[P_ED_PIT] * 3) >> 15);
         m.pitch16 = clamp(pitch, 0, 2047);
         m.inc = pitch_inc(m.pitch16);
         m.fine = v->fine + tune_fine + bend_fine;
         if (v->fine + tune_fine + bend_fine)             /* residual below 1/16 semitone */
             m.inc += (uint32_t)((int32_t)(m.inc >> 12) * (v->fine + tune_fine + bend_fine));
-        m.cutoff = ((lfo * p[P_LD_FLT]) >> 7) + ((m.envq15 * p[P_ED_FLT]) >> 7) + ((fq15 * p[P_FAMT]) >> 7);
+        m.cutoff = ld_cut + ((m.envq15 * p[P_ED_FLT]) >> 7) + ((fq15 * p[P_FAMT]) >> 7);
         if (v->vel > 110)                               /* accent opens the filter with the env */
             m.cutoff += (m.envq15 * 24) >> 7;
-        m.shape = (64 << 8) + ((lfo * p[P_LD_SHP]) >> 7) + ((m.envq15 * p[P_ED_SHP]) >> 7);
+        m.shape = (64 << 8) + ld_shp + ((m.envq15 * p[P_ED_SHP]) >> 7);
         if (mod.on)                                     /* the modulation matrix (mod.c) */
             mod_voice(t, v, &m, v->fine + tune_fine + bend_fine);
         e->render(t, v, spread_on > v->side ? spread_buf : out, n, &m);   /* (SPREAD: the left ones) */

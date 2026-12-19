@@ -82,6 +82,12 @@ static const char *const N_PAN_SHAPE[] = {"SINE", "TRI", "SQR"};
 static const char *const N_MSRC[] = {"OFF", "KNOB", "LFO", "ENV", "VEL", "KEY", "RAND", "MODW", "AT", "EXPR", "S&H", "SLEW"};
 static const char *const N_MDST[] = {"OFF", "PITCH", "CUT", "SHP", "AMP", "PAN", "DUCK", "CHO", "DLY", "REV", "RATE",
                                      "VIB", "E1", "E2", "E3", "E4", "E5", "E6", "E7", "E8", "DEPTH"};
+/* 1.8.8 configurable LFO destinations (P_LD1DST .. P_LD4DST): the fixed smooth ones plus track parameters
+ * (PAN, sends, LFO RATE and the engine's E1..E8; on DRUM E1..E8 are its lane levels) */
+static const char *const N_LFDST[] = {"OFF", "PITCH", "CUT", "SHP", "AMP", "PAN", "DUCK", "CHO", "DLY", "REV", "RATE",
+                                      "E1", "E2", "E3", "E4", "E5", "E6", "E7", "E8"};
+_Static_assert(NELEM(N_LFDST) == LD_N, "N_LFDST == LD_N");
+static const char *const N_LFOTRK[] = {"SELF", "T1", "T2", "T3", "T4", "DRM"};   /* P_LFOTRK: route this LFO */
 static const char *const N_ENGNAME[] = {"ANALOG", FELUCCA_FM4 ? "DIGITAL" : "-", "PHASE", "LOFI", "SAMPLE", "VOICE", "SCRUB", "WHEEL", "GRAIN", "PHYS",
                                              "DRUM", "NOISE", "FM6",
 #if FELUCCA_SLICE
@@ -116,10 +122,10 @@ static const param_desc_t TP[P_COUNT] = {
     [P_LWAVE] = PE("WAVE", N_LWAVE, 0),
     [P_LPHASE] = PD("PHS", F_INT, 0, 127, 0),
     [P_LFADE] = PD("FADE", F_TIME, 0, 127, 0),
-    [P_LD_PIT] = PD("PIT", F_BIPCT, -64, 63, 0),
-    [P_LD_FLT] = PD("FLT", F_BIPCT, -64, 63, 0),
-    [P_LD_SHP] = PD("SHP", F_BIPCT, -64, 63, 0),
-    [P_LD_AMP] = PD("AMP", F_PCT, 0, 127, 0),
+    [P_LD_PIT] = PD("AMT1", F_BIPCT, -64, 63, 0),
+    [P_LD_FLT] = PD("AMT2", F_BIPCT, -64, 63, 0),
+    [P_LD_SHP] = PD("AMT3", F_BIPCT, -64, 63, 0),
+    [P_LD_AMP] = PD("AMT4", F_BIPCT, -64, 63, 0),
     [P_AMODE] = PE("MODE", N_AMODE, 0),
     [P_ARATE] = PE("RATE", N_DIV, 2),
     [P_AOCT] = PD("OCT", F_OCT, -3, 3, 0),
@@ -195,6 +201,11 @@ static const param_desc_t TP[P_COUNT] = {
     [P_CMOOD] = PE("MOOD", N_CMOOD, 0),
     [P_CCMPX] = PE("CMPX", N_CCMPX, 0),
     [P_AWEIRD] = PD("WEIRD", F_PCT, 0, 127, 0),
+    [P_LD1DST] = PE("DEST1", N_LFDST, LD_PITCH),
+    [P_LD2DST] = PE("DEST2", N_LFDST, LD_CUT),
+    [P_LD3DST] = PE("DEST3", N_LFDST, LD_SHP),
+    [P_LD4DST] = PE("DEST4", N_LFDST, LD_AMP),
+    [P_LFOTRK] = PE("TRACK", N_LFOTRK, 0),
 };
 
 /* the INSERT's A B C as its TYPE means them (TP's ranges and defaults): the drives DRIVE TONE LEVEL, CRUSH BITS RATE
@@ -282,6 +293,20 @@ static const param_desc_t *track_desc(const track_t *t, uint32_t id)
         if (t->p[P_ESYNC] && id != P_FAMT && id != P_FSUS)
             return &ESYNC_DESC[id == P_FATK ? 0 : id == P_FDEC ? 1 : 2];
         return &FILT_DESC[id - P_FATK];
+    }
+    if (id >= P_LD1DST && id <= P_LD4DST) {            /* 1.8.8: LFO destinations show this track's E1..E8 names */
+        static param_desc_t d;
+        static const char *names[LD_N];
+        uint32_t k;
+        for (k = 0; k < LD_E1; k++)
+            names[k] = N_LFDST[k];
+        for (k = 0; k < 8u; k++) {
+            const param_desc_t *pd = track_desc(t, (uint32_t)(t - trk) == 4u ? P_LN0 + k : P_E0 + k);
+            names[LD_E1 + k] = pd && pd->label && pd->label[0] && pd->label[0] != '-' ? pd->label : N_LFDST[LD_E1 + k];
+        }
+        d = TP[id];
+        d.names = names;
+        return &d;
     }
     return &TP[id];
 }
@@ -537,8 +562,9 @@ static const page_t PAGES[] = {
     {"ENV DEST", FAM_ENV, SC_TRACK, GR_NONE, {P_ED_FLT, P_ED_PIT, P_ED_SHP, P_FAMT}},   /* amounts either one sends */
     {"ENV SYNC", FAM_ENV, SC_TRACK, GR_NONE, {P_ESYNC, 0xFF, 0xFF, 0xFF}},      /* (1.5: ENV's times as note values) */
     {"LFO", FAM_LFO, SC_TRACK, GR_LFO, {P_LRATE, P_LWAVE, P_LSYNC, P_LFADE}},
-    {"LFO 2", FAM_LFO, SC_TRACK, GR_LFO, {P_LTRIG, P_LPOL, P_LPHASE, 0xFF}},   /* 1.2: TRIG POL PHS */
-    {"LFO DEST", FAM_LFO, SC_TRACK, GR_LFO, {P_LD_PIT, P_LD_FLT, P_LD_SHP, P_LD_AMP}},
+    {"LFO 2", FAM_LFO, SC_TRACK, GR_LFO, {P_LTRIG, P_LPOL, P_LPHASE, P_LFOTRK}},   /* 1.2: TRIG POL PHS; 1.8.8 K4 route */
+    {"LFO DEST", FAM_LFO, SC_TRACK, GR_LFO, {P_LD1DST, P_LD_PIT, P_LD2DST, P_LD_FLT}},
+    {"LFO DEST 2", FAM_LFO, SC_TRACK, GR_LFO, {P_LD3DST, P_LD_SHP, P_LD4DST, P_LD_AMP}},
     {"MACRO 1", FAM_LFO, SC_GLOBAL, GR_MOD, {0, 0xFF, 0xFF, 0xFF}},
     {"MACRO 2", FAM_LFO, SC_GLOBAL, GR_MOD, {1, 0xFF, 0xFF, 0xFF}},
     {"MACRO 3", FAM_LFO, SC_GLOBAL, GR_MOD, {2, 0xFF, 0xFF, 0xFF}},

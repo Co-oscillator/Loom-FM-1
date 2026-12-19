@@ -3752,31 +3752,85 @@ static void draw_home_tracks(void)
     for (c = 0; c < NTRK; c++)
         home_track_row(c);
 }
-/* oscilloscope of the output, triggered on a rising zero crossing: a RAISE centre line, the trace 2 px (in silence
- * a flat line on it; MENU > SCREEN OFF keeps it from staying on the panel for hours) */
+/* HOME oscilloscope (1.8.8): the LoomVibe mountain range. Nine 64-point frames of the latest ~23 ms window
+ * recede upwards, each older frame narrower and fainter, newest at the bottom in the accent colour; auto-scaled
+ * to the loudest sample in the history. In silence the frames are flat receding lines. (MENU > SCREEN OFF keeps
+ * it from staying on the panel for hours.) */
+static int16_t scope_hist[SCOPE_FRAMES][SCOPE_PTS] __attribute__((section(".pool")));
+static uint32_t scope_last_w;
+static void scope_update(void)
+{
+    uint32_t w = scope_w, avail, win, base, p, k;
+    int32_t sum, cnt;
+    if (w == scope_last_w)
+        return;
+    scope_last_w = w;
+    for (k = SCOPE_FRAMES - 1u; k > 0u; k--)
+        memcpy(scope_hist[k], scope_hist[k - 1u], sizeof scope_hist[0]);
+    avail = w < SCOPE_N ? w : SCOPE_N;
+    win = SCOPE_WIN < avail ? SCOPE_WIN : avail;
+    if (win < 2u) {
+        memset(scope_hist[0], 0, sizeof scope_hist[0]);
+        return;
+    }
+    base = w - win;
+    for (p = 0; p < SCOPE_PTS; p++) {
+        uint32_t a = base + (p * win) / SCOPE_PTS;
+        uint32_t b = base + ((p + 1u) * win) / SCOPE_PTS;
+        if (b <= a)
+            b = a + 1u;
+        sum = 0;
+        cnt = 0;
+        for (k = a; k < b && k < w; k++) {
+            sum += scope_buf[k & (SCOPE_N - 1u)];
+            cnt++;
+        }
+        scope_hist[0][p] = (int16_t)(cnt ? clamp(sum / cnt, -32768, 32767) : 0);
+    }
+}
 static void graph_scope(uint16_t c)
 {
-    static int16_t snap[SCOPE_N] __attribute__((section(".pool")));
-    uint32_t w = scope_w, i, trig = 0;
-    int32_t cy = (int32_t)cv_h / 2, py = cy, x, peak = 1500, a = cv_h == H_GRAPH ? 46 : cy - 6;   /* (LARGE: the strip) */
-    for (i = 0; i < SCOPE_N; i++) {
-        snap[i] = scope_buf[(w + i) & (SCOPE_N - 1u)];
-        if (snap[i] > peak)
-            peak = snap[i];
-        else if (-snap[i] > peak)
-            peak = -snap[i];
-    }
-    for (i = 1; i < SCOPE_N - 240u; i++)
-        if (snap[i - 1] < 0 && snap[i] >= 0) {
-            trig = i;
-            break;
+    int32_t peak = 0, h = (int32_t)cv_h, base_pad, dy, scale, age, p;
+    uint32_t f;
+    scope_update();
+    for (f = 0; f < SCOPE_FRAMES; f++)
+        for (p = 0; p < SCOPE_PTS; p++) {
+            int32_t v = scope_hist[f][p];
+            if (v < 0)
+                v = -v;
+            if (v > peak)
+                peak = v;
         }
-    cv_rect(PANEL_X0, cy, PANEL_W, 1, T_RAISE);
-    for (x = 0; x < PANEL_W; x++) {
-        int32_t y = cy - snap[trig + (uint32_t)x] * a / peak;    /* auto-scaled */
-        if (x)
-            cv_line_t(PANEL_X0 - 1 + x, py, PANEL_X0 + x, y, c, 2);
-        py = y;
+    base_pad = h * 28 / 100;
+    dy = (h - base_pad - 14) / (int32_t)(SCOPE_FRAMES - 1u);
+    if (dy < 2)
+        dy = 2;
+    scale = peak > 24 ? ((h * 18 / 100) * 256) / peak : 0;
+    for (age = (int32_t)SCOPE_FRAMES - 1; age >= 0; age--) {
+        int32_t fp = (int32_t)(SCOPE_FRAMES - (uint32_t)age) * 100 / (int32_t)SCOPE_FRAMES;   /* 11 .. 100 */
+        int32_t alpha = 5 + (95 * fp * fp) / 10000;
+        uint16_t col = ux_mix(T_SURF, c, alpha > 100 ? 100 : alpha);
+        int32_t wf = 100 - age * 4, ww, xx, by, shrink, px = 0, py = 0;
+        if (wf < 55)
+            wf = 55;
+        ww = PANEL_W * wf / 100;
+        if (ww < 20)
+            ww = 20;
+        xx = PANEL_X0 + (PANEL_W - ww) / 2;
+        by = h - base_pad - age * dy;
+        shrink = 55 + 45 * fp / 100;
+        for (p = 0; p < (int32_t)SCOPE_PTS; p++) {
+            int32_t qx = xx + (int32_t)((p * (ww - 1)) / ((int32_t)SCOPE_PTS - 1));
+            int32_t qy = by - (((int32_t)scope_hist[age][p] * scale >> 8) * shrink / 100);
+            if (p) {
+                if (age == 0)
+                    cv_line_t(px, py, qx, qy, col, 2);
+                else
+                    cv_line(px, py, qx, qy, col);
+            }
+            px = qx;
+            py = qy;
+        }
     }
 }
 

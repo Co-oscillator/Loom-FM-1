@@ -147,8 +147,9 @@ static int lfo(void)
     bad += check("LFO 2 is no automation (motion_param), its page TRIG POL PHS after LFO (LFO's family)",
                  !motion_param(P_LSYNC) && !motion_param(P_LTRIG) && !motion_param(P_LPOL) && !motion_param(P_SQNT) &&
                  motion_param(P_LN7) && motion_param(P_E0) && PAGES[5].id[0] == P_LTRIG && PAGES[5].id[1] == P_LPOL &&
-                 !strcmp(PAGES[5].title, "LFO 2") && PAGES[5].fam == FAM_LFO && PAGES[4].graph == GR_LFO &&
-                 !strcmp(PAGES[6].title, "LFO DEST"));
+                 PAGES[5].id[3] == P_LFOTRK && !strcmp(PAGES[5].title, "LFO 2") && PAGES[5].fam == FAM_LFO &&
+                 PAGES[4].graph == GR_LFO && !strcmp(PAGES[6].title, "LFO DEST") &&
+                 !strcmp(PAGES[7].title, "LFO DEST 2") && PAGES[6].id[0] == P_LD1DST && PAGES[7].id[2] == P_LD4DST);
     go_page(GR_LFO);                                 /* LFO: K3 is SYNC */
     turn(EN_K3, 3);
     ui.page++;                                       /* LFO 2: K2 is POL */
@@ -540,7 +541,7 @@ static int formats(void)
     }
     {   /* the song's sections (1.2): a slot per track, "-" silent, 5 bytes a row, 84 in all, right after the steps */
         project_t c = a, d;
-        uint32_t at = 68u + NPART * (P_COUNT + 2u + NSTEP * 7u) + (33u + 2u + NSTEP * 4u);
+        uint32_t at = 68u + NPART * (P_COUNT + 2u + NSTEP * 7u) + (33u + 16u + 2u + NSTEP * 4u);
         c.chain.count = CHAIN_ROWS;
         for (i = 0; i < CHAIN_ROWS; i++)
             c.chain.row[i] = (chain_row_t){{(uint8_t)(i % 5u), (uint8_t)((i + 1u) % 5u), (uint8_t)((i + 2u) % 5u),

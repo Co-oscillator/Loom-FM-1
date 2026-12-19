@@ -47,6 +47,7 @@
  * PF_M1), then the mutes of the black keys */
 enum { PF_R8, PF_R16, PF_R32, PF_REV, PF_LPF, PF_HPF, PF_TAPE, PF_FRZ, PF_OUP, PF_ODN, PF_FLG, PF_PHS,
        PF_RTHR, PF_ETHR,                      /* 1.5.1: REV THROW, ECHO THROW */
+       PF_GRN, PF_GLT,                        /* 1.8.8: GRAIN CLOUD, GLITCH (granular live FX) */
        PF_M1, PF_N = PF_M1 + NTRK };
 #define PF_NFX PF_M1                          /* the effects a white key can hold */
 #define PF_KEYS 16u                           /* the white keys F3 .. G5 */
@@ -57,6 +58,7 @@ enum { PF_R8, PF_R16, PF_R32, PF_REV, PF_LPF, PF_HPF, PF_TAPE, PF_FRZ, PF_OUP, P
 #define PF_BUF (PF_REPEAT | PF_BIT(PF_REV) | PF_BIT(PF_TAPE) | PF_BIT(PF_FRZ) | PF_HARM)
 #define PF_MUTE (((1u << NTRK) - 1u) << PF_M1)
 #define PF_MOD (PF_BIT(PF_FLG) | PF_BIT(PF_PHS))   /* FLANGER, PHASER: their own stages after CRUSH */
+#define PF_GRAINS (PF_BIT(PF_GRN) | PF_BIT(PF_GLT))   /* 1.8.8: GRAIN CLOUD / GLITCH (one granular engine) */
 #define PB_FRAMES (NTRK * SL_LEN / 2u)        /* stereo frames in sl_buf: 8192, 371 ms at 22.05 kHz */
 #define PB_MAX (2u * PB_FRAMES)               /* the longest loop, 44.1 kHz samples */
 #define PB_TAPE 32000u                        /* TAPE STOP takes 1 beat, at most this (it lags a quarter of it) */
@@ -78,11 +80,11 @@ enum { BM_NONE, BM_LOOP, BM_TAPE, BM_FRZ, BM_HARM };
 #define THR_FB 22938                          /* ECHO THROW: the delay's feedback while held at least this, Q15 (0.7) */
 
 /* the white keys' effects by default (1.1.5's ten, then FLANGER and PHASER, 1.5.1's REV THROW and ECHO THROW on D5
- * and E5; PF_N: none) */
+ * and E5, 1.8.8's GRAIN and GLITCH on F5 and G5) */
 static const uint8_t PF_DEF[PF_KEYS] = {PF_R8, PF_R16, PF_R32, PF_REV, PF_LPF, PF_HPF, PF_TAPE, PF_FRZ, PF_OUP, PF_ODN,
-                                        PF_FLG, PF_PHS, PF_RTHR, PF_ETHR, PF_N, PF_N};
+                                        PF_FLG, PF_PHS, PF_RTHR, PF_ETHR, PF_GRN, PF_GLT};
 static volatile uint8_t perf_map[PF_KEYS] = {PF_R8, PF_R16, PF_R32, PF_REV, PF_LPF, PF_HPF, PF_TAPE, PF_FRZ, PF_OUP,
-                                             PF_ODN, PF_FLG, PF_PHS, PF_RTHR, PF_ETHR, PF_N, PF_N};
+                                             PF_ODN, PF_FLG, PF_PHS, PF_RTHR, PF_ETHR, PF_GRN, PF_GLT};
                                       /* main: white key p's effect (PF_N none), from the settings (ui_layer.c) */
 static volatile uint8_t perf_remap;   /* main: perf_map changed (seq.c: a key held takes its new effect) */
 
@@ -223,6 +225,17 @@ static uint32_t perf_pick(uint32_t a)
         if (((a >> e) & 1u) && (best == PF_N || perf_ord[e] - perf_ord[best] < 0x80000000u))
             best = e;
     return best;
+}
+
+/* 1.8.8: the grain effect playing: the last pressed of GRAIN / GLITCH (PF_N none) */
+static uint32_t perf_grain_pick(uint32_t a)
+{
+    uint32_t g = a & PF_GRAINS;
+    if (!g)
+        return PF_N;
+    if (g == PF_GRAINS)
+        return perf_ord[PF_GRN] - perf_ord[PF_GLT] < 0x80000000u ? PF_GRN : PF_GLT;
+    return (g & PF_BIT(PF_GRN)) ? PF_GRN : PF_GLT;
 }
 
 static void perf_buf_start(uint32_t e)
@@ -739,6 +752,214 @@ static __attribute__((noinline)) void perf_phaser(int32_t *bl, int32_t *br, uint
     }
 }
 
+/* 1.8.8 GRAIN CLOUD and GLITCH: a pool of short triangle-windowed grains reads scattered positions of the
+ * recent master signal (a circular PCM history), pitched and panned at random (after LoomVibe's Grain Cloud).
+ * GRAIN follows the LoomVibe cloud (KNOB 4 DEPTH sets wet share and base density/scatter); GLITCH uses the
+ * same pool with high scatter (always across the full history), rapid random re-rolls of grain size and speed
+ * (every 0.7..4.3 ms, per-grain size / speed jitter, some grains reversed) and a denser spawn rate.
+ * Both record the dry master into gc_buf before the wet mix, fade in / out through gc.wmix (SL_SLOPE), and
+ * stack with the buffer effects and the rest of the layer. A 2048-frame history keeps the pool budget. */
+#define GC_FRAMES 2048u
+#define GC_MASK (GC_FRAMES - 1u)
+#define GC_NG 24u
+typedef struct {
+    uint32_t pos, inc;             /* Q16 ring frame position, Q16 step per sample */
+    uint32_t phase, phinc;         /* window phase */
+    uint32_t age, len;             /* samples played / total */
+    int32_t gl, gr;                /* pan gains Q15 */
+    uint8_t active, rev;           /* reverse play for GLITCH grains */
+} gc_grain_t;
+static int16_t gc_buf[GC_FRAMES][2] __attribute__((section(".pool")));
+static struct {
+    gc_grain_t g[GC_NG];
+    uint32_t w, n, acc, rng, mph;  /* ring write, history filled, spawn accumulator, rng, motion LFO */
+    int32_t wmix;                  /* wet share, Q15 */
+    uint8_t cur;                   /* PF_N idle, PF_GRN or PF_GLT live */
+    uint32_t gl_len, gl_spd, gl_hold;   /* GLITCH: rapid size / speed profile */
+} gc = {.cur = PF_N};
+static uint32_t gc_rand(void)
+{
+    gc.rng = gc.rng * 1664525u + 1013904223u;
+    return gc.rng;
+}
+static __attribute__((noinline)) int gc_any(void)
+{
+    uint32_t i;
+    for (i = 0; i < GC_NG; i++)
+        if (gc.g[i].active)
+            return 1;
+    return 0;
+}
+static void gc_start(uint32_t mode)
+{
+    memset(gc.g, 0, sizeof gc.g);
+    gc.n = gc.acc = 0;
+    gc.wmix = 0;
+    gc.cur = (uint8_t)mode;
+    gc.gl_len = 512u;
+    gc.gl_spd = 65536u;
+    gc.gl_hold = 0;
+    if (!gc.rng)
+        gc.rng = 0x9E3779B9u;
+}
+static void gc_spawn(uint32_t mode, int32_t scatter)
+{
+    uint32_t av = gc.n > GC_FRAMES ? GC_FRAMES - 64u : gc.n, i, idx = 0, oldest = 0, r, r2, len, inc, delay, max_delay;
+    gc_grain_t *gr;
+    if (av < 128u)
+        return;
+    for (i = 0; i < GC_NG; i++) {
+        if (!gc.g[i].active) {
+            idx = i;
+            break;
+        }
+        if (gc.g[i].age > oldest) {
+            oldest = gc.g[i].age;
+            idx = i;
+        }
+    }
+    gr = &gc.g[idx];
+    r = gc_rand();
+    {
+        uint32_t sc = (uint32_t)clamp(scatter, 20, 100);
+        max_delay = 96u + (av - 96u) * sc / 100u;
+    }
+    if (max_delay > av)
+        max_delay = av;
+    delay = 96u + (r % (max_delay - 96u + 1u));
+    gr->pos = ((gc.w + GC_FRAMES - delay) & GC_MASK) << 16;
+    r2 = gc_rand();
+    if (mode == PF_GLT) {
+        static const uint8_t MUL[3] = {7, 8, 9};
+        int32_t l = (int32_t)gc.gl_len + (int32_t)(r2 % 129u) - 64;
+        if (l < 48)
+            l = 48;
+        if (l > 1700)
+            l = 1700;
+        len = (uint32_t)l;
+        inc = (gc.gl_spd / 8u) * MUL[(r2 >> 8) % 3u];
+        if (inc < 8192u)
+            inc = 8192u;
+        gr->rev = (uint8_t)(((r2 >> 12) & 3u) == 0u);
+        r = gc_rand();
+    } else {
+        static const uint32_t INC[7] = {32768u, 49152u, 65536u, 65536u, 81920u, 98304u, 131072u};
+        inc = INC[(r2 >> 2) % 7u];
+        len = 640u + ((r2 >> 8) % 900u);
+        gr->rev = 0;
+        r = gc_rand();
+    }
+    gr->len = len;
+    gr->inc = inc;
+    gr->phinc = 0xFFFFFFFFu / len;
+    gr->phase = 0;
+    gr->age = 0;
+    {
+        int32_t pan = (int32_t)(r & 32767u);
+        gr->gl = 32768 - (pan >> 1);
+        gr->gr = 16384 + (pan >> 1);
+    }
+    gr->active = 1;
+}
+static __attribute__((noinline)) void perf_grain_fx(int32_t *bl, int32_t *br, uint32_t n)
+{
+    uint32_t sel = perf_grain_pick(pf.act);
+    static const uint16_t GL_LEN[8] = {64u, 96u, 144u, 224u, 352u, 512u, 768u, 1024u};
+    static const uint32_t GL_INC[8] = {16384u, 32768u, 49152u, 65536u, 81920u, 109226u, 131072u, 196608u};
+    int32_t k4, depth, motion, density, scatter, wet_target;
+    uint32_t rate_q16, i, j;
+    int spawning;
+    if (gc.cur == PF_N) {
+        if (sel == PF_N)
+            return;
+        gc_start(sel);
+    }
+    spawning = (sel == gc.cur);
+    if (!spawning && gc.wmix == 0 && !gc_any()) {
+        gc.cur = PF_N;
+        return;
+    }
+    gc.mph += n * 20000u;
+    k4 = clamp((int32_t)perf_k[3], 0, 100);
+    depth = 100 - k4;
+    motion = osc_sine(gc.mph);
+    if (gc.cur == PF_GLT) {
+        density = clamp(depth + ((motion * 6) >> 15), 0, 100);
+        scatter = 100;
+    } else {
+        density = clamp(depth + ((motion * 12) >> 15), 0, 100);
+        scatter = clamp(depth + ((osc_sine(gc.mph + 0x40000000u) * 10) >> 15), 20, 100);
+    }
+    rate_q16 = spawning ? ((uint32_t)((gc.cur == PF_GLT ? 70 + density * 7 : 35 + density * 5)) << 16) / FS : 0u;
+    wet_target = spawning ? 32768 - k4 * 327 : 0;
+    for (i = 0; i < n; i++) {
+        int32_t inl = bl[i], inr = br[i], wl = 0, wr = 0;
+        gc.wmix += clamp(wet_target - gc.wmix, -SL_SLOPE, SL_SLOPE);
+        if (spawning) {
+            gc_buf[gc.w][0] = (int16_t)clamp(inl, -32768, 32767);
+            gc_buf[gc.w][1] = (int16_t)clamp(inr, -32768, 32767);
+            gc.w = (gc.w + 1u) & GC_MASK;
+            if (gc.n < GC_FRAMES)
+                gc.n++;
+            if (gc.cur == PF_GLT) {
+                if (!gc.gl_hold) {
+                    uint32_t rp = gc_rand();
+                    gc.gl_len = GL_LEN[(rp >> 1) & 7u];
+                    gc.gl_spd = GL_INC[(rp >> 5) & 7u];
+                    gc.gl_hold = 32u + (rp % 160u);
+                }
+                gc.gl_hold--;
+            }
+            gc.acc += rate_q16;
+            while (gc.acc >= 65536u) {
+                gc.acc -= 65536u;
+                gc_spawn(gc.cur, scatter);
+            }
+        }
+        for (j = 0; j < GC_NG; j++) {
+            gc_grain_t *g = &gc.g[j];
+            uint32_t i0, i1;
+            int32_t fr, sl, sr, win;
+            if (!g->active)
+                continue;
+            i0 = (g->pos >> 16) & GC_MASK;
+            i1 = (i0 + 1u) & GC_MASK;
+            fr = (int32_t)((g->pos >> 1) & 0x7FFFu);
+            sl = gc_buf[i0][0] + (((gc_buf[i1][0] - gc_buf[i0][0]) * fr) >> 15);
+            sr = gc_buf[i0][1] + (((gc_buf[i1][1] - gc_buf[i0][1]) * fr) >> 15);
+            win = (g->phase & 0x80000000u) ? (int32_t)((0xFFFFFFFFu - g->phase) >> 16) : (int32_t)(g->phase >> 16);
+            wl += mulq15(mulq15(sl, win), g->gl);
+            wr += mulq15(mulq15(sr, win), g->gr);
+            if (g->rev)
+                g->pos -= g->inc;
+            else
+                g->pos += g->inc;
+            g->phase += g->phinc;
+            if (++g->age >= g->len)
+                g->active = 0;
+        }
+        wl >>= 3;
+        wr >>= 3;
+        if (gc.wmix) {
+            bl[i] = pf_mix(inl, wl, gc.wmix);
+            br[i] = pf_mix(inr, wr, gc.wmix);
+        }
+    }
+    if (!spawning && gc.cur != PF_N && gc.wmix == 0 && !gc_any())
+        gc.cur = PF_N;
+}
+
+/* 1.8.8: the granular stage and its busy test, out of line so perf_block's loop layout stays the same */
+static __attribute__((noinline)) int perf_grain_busy(void)
+{
+    return (pf.act & PF_GRAINS) || gc.cur != PF_N || gc.wmix || gc_any();
+}
+static __attribute__((noinline)) void perf_grain_tail(int32_t *bl, int32_t *br, uint32_t n)
+{
+    if (perf_grain_busy())
+        perf_grain_fx(bl, br, n);
+}
+
 /* after the master level: the buffer effect, LPF, HPF, CRUSH on l / r (stereo, Q15) */
 static __attribute__((noinline)) void perf_block(int32_t *bl, int32_t *br, uint32_t n)
 {
@@ -799,6 +1020,7 @@ static __attribute__((noinline)) void perf_block(int32_t *bl, int32_t *br, uint3
         perf_flanger(bl, br, n);
     if ((pf.act & PF_BIT(PF_PHS)) || pf.pw)
         perf_phaser(bl, br, n);
+    perf_grain_tail(bl, br, n);
     pf.busy = pf.act || pf.mode != BM_NONE || pf.w || pf.la || pf.ha || pf.cw || pf.td || pf.mute || pf.fw || pf.pw || pf.thr ||
-              pf.fn || perf_k[0] || perf_k[1] || perf_k[2];
+              pf.fn || perf_grain_busy() || perf_k[0] || perf_k[1] || perf_k[2];
 }

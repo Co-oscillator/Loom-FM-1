@@ -88,6 +88,15 @@ static int steps_grid_same(const step_t *n, const step8_t *o)
     return 1;
 }
 
+/* an old 0..127 unipolar P_LD_AMP value that migrates to the new signed amount a */
+static int16_t legacy_amp_of(int16_t a)
+{
+    int32_t v;
+    for (v = 0; v <= 127; v++)
+        if (ld_amp_legacy((int16_t)v) == a)
+            return (int16_t)v;
+    return 127;
+}
 /* today's project q as format 4 stored it (8-byte steps; the hits dropped) */
 static void to_v4(project_v4_t *v, const project_t *q)
 {
@@ -101,6 +110,7 @@ static void to_v4(project_v4_t *v, const project_t *q)
     v->phys = q->phys;
     for (t = 0; t < NPART; t++) {
         for (k = 0; k < 61u; k++) v->t[t].p[k] = q->t[t].p[k];
+        v->t[t].p[P_LD_AMP] = legacy_amp_of(q->t[t].p[P_LD_AMP]);   /* 1.8.8: legacy 0..127 AMP */
         for (k = 0; k < 8u; k++) v->t[t].p[61u + k] = q->t[t].p[P_E0 + k];
         v->t[t].engine = q->t[t].engine;
         v->t[t].preset = q->t[t].preset;
@@ -123,7 +133,10 @@ static int track_ok(const proj_trk_t *n, const proj_trk_v2_t *o, uint32_t t, int
     int ok = (drum ? n->engine == ENGI_DRUM && n->preset == PROJ_DEF_KEEP && steps_grid_same(n->step, o->step)
                    : n->engine == o->engine && n->preset == o->preset && steps_same(n->step, o->step));
     for (k = 0; k <= P_DETUNE; k++)
-        ok &= n->p[k] == (drum && k == P_LEVEL ? lvl : drum && k == P_REV ? rev : oldv(t, k));
+        ok &= n->p[k] == (drum && k == P_LEVEL ? lvl : drum && k == P_REV ? rev :
+                          k == P_LD_AMP ? ld_amp_legacy(oldv(t, k)) : oldv(t, k));
+    for (k = P_LD1DST; k <= P_LFOTRK; k++)
+        ok &= n->p[k] == TP[k].def;
     ok &= n->p[P_SLCR] == 0 && n->p[P_SLPAT] == TP[P_SLPAT].def && n->p[P_SLRATE] == TP[P_SLRATE].def &&
           n->p[P_SLDEPTH] == TP[P_SLDEPTH].def;
     for (k = P_M1SRC; k <= P_M4AMT; k++)
@@ -156,7 +169,7 @@ static int track_v3_ok(const proj_trk_t *n, const proj_trk_v3_t *o, uint32_t t)
     uint32_t k;
     int ok = n->engine == o->engine && n->preset == o->preset && steps_same(n->step, o->step);
     for (k = 0; k <= P_SLDEPTH; k++)
-        ok &= n->p[k] == oldv3(t, k);           /* up to the SLICER: the same ids */
+        ok &= n->p[k] == (k == P_LD_AMP ? ld_amp_legacy(oldv3(t, k)) : oldv3(t, k));   /* up to the SLICER: the same ids */
     for (k = P_M1SRC; k <= P_M4AMT; k++)
         ok &= n->p[k] == TP[k].def && TP[k].def == 0;
     for (k = 0; k < 8u; k++)
@@ -185,8 +198,9 @@ int main(void)
                  P_SLCR == P_DETUNE + 1 && P_SLDEPTH + 1 == P_M1SRC && P_M4AMT + 1 == P_FM1_ATK && P_FM4_LEVEL + 1 == P_CHRD && P_VOIC + 1 == P_LN0 &&
                  P_LN7 + 1 == P_LSYNC && P_LSYNC + 3 == P_SQNT && P_SQNT + 1 == P_SPRD && P_SPRD + 1 == P_ITYPE &&
                  P_ITYPE + 4 == P_IMIX && P_IMIX + 1 == P_FTYPE && P_FTYPE + 1 == P_ESYNC &&
-                 P_ESYNC + 1 == P_CMOOD && P_CMOOD + 1 == P_CCMPX && P_CCMPX + 1 == P_AWEIRD && P_AWEIRD + 1 == P_E0 &&
-                 P_E0 == 106 && P_COUNT == PROJ_NP_V3 + 57u && PROJ_NP_V3 == PROJ_NP_V2 + 4u);
+                 P_ESYNC + 1 == P_CMOOD && P_CMOOD + 1 == P_CCMPX && P_CCMPX + 1 == P_AWEIRD && P_AWEIRD + 1 == P_LD1DST &&
+                 P_LD4DST + 1 == P_LFOTRK && P_LFOTRK + 1 == P_E0 && P_E0 == 111 &&
+                 P_COUNT == PROJ_NP_V3 + 62u && PROJ_NP_V3 == PROJ_NP_V2 + 4u);
     bad += check("FUN10 fits one flash object, the retained cache in NOINIT", sizeof(project_store_t) <= 4096u - 256u &&
                  sizeof(project_store_t) == 3840u && 0xC8u + 4u * sizeof(project_store_t) <= 0x3D50u);
 
@@ -284,6 +298,7 @@ int main(void)
         memcpy(old.g, q.g, sizeof old.g); old.sel = q.sel; old.parts = NPART; old.phys = q.phys;
         for (uint32_t k = 0; k < NPART; k++) {
             for (uint32_t j = 0; j < 61u; j++) old.t[k].p[j] = q.t[k].p[j];
+            old.t[k].p[P_LD_AMP] = legacy_amp_of(q.t[k].p[P_LD_AMP]);
             for (uint32_t j = 0; j < 8u; j++) old.t[k].p[61u + j] = q.t[k].p[P_E0 + j];
             old.t[k].engine = q.t[k].engine; old.t[k].preset = q.t[k].preset;
             for (uint32_t j = 0; j < NSTEP; j++) memcpy(&old.t[k].step[j], &q.t[k].step[j], sizeof(step10_t));
@@ -433,7 +448,7 @@ int main(void)
         uint32_t i, zero = 1;
         bad += check("FUN10 name at the end of the reserved tail, the FM6 patches before it, after the data",
                      PROJ_NAME_OFF == 3824u && PROJ_FM6_OFF == 3312u &&
-                     68u + NPART * (P_COUNT + 2u + NSTEP * 7u) + (33u + 2u + NSTEP * 4u) +
+                     68u + NPART * (P_COUNT + 2u + NSTEP * 7u) + (33u + 16u + 2u + NSTEP * 4u) +
                      sizeof(chain_config_t) + sizeof(motion_store_t) + 4u <= PROJ_FM6_OFF);
         memset(&a, 0, sizeof a);
         a.magic = PROJ_MAGIC; a.size = sizeof a; a.parts = NPART; a.phys = PROJ_PHYS;
@@ -510,7 +525,7 @@ int main(void)
                      g.motion.event[2].param == f.motion.event[2].param && g.motion.event[2].value == f.motion.event[2].value &&
                      g.motion.event[3].param == f.motion.event[3].param && g.motion.event[3].value == f.motion.event[3].value;
                 bad += check("FUN10 round trip: locks on a lane level (P_LN2) and an engine value (P_E5) kept", ok &&
-                             st.raw[68u + NPART * (P_COUNT + 2u + NSTEP * 7u) + (33u + 2u + NSTEP * 4u) +
+                             st.raw[68u + NPART * (P_COUNT + 2u + NSTEP * 7u) + (33u + 16u + 2u + NSTEP * 4u) +
                                     sizeof(chain_config_t) + 4u + 6u + 1u] == (P_LN2 | MOTION_LOCK) &&
                              g.motion.event[3].param == (P_E5 | MOTION_LOCK));
             }

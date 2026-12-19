@@ -1,6 +1,6 @@
 # Loom FM-1
 
-![Loom FM-1 v1.8.7 splash screen](docs/loom-splash.png)
+![Loom FM-1 v1.8.8 splash screen](docs/loom-splash.png)
 
 [![License: GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-blue.svg)](LICENSE)
 
@@ -76,7 +76,9 @@ Archived roadmap and future-hardware notes: [`ROADMAP.md`](ROADMAP.md). Current 
   DNUP, UP+8, CONV, DIVG, PINKY, THUMB, WALK and CHORD; a beat LED; 16 scales with a white-key mode, glide,
   MONO / LEGATO / UNISON
 - **LFO:** RATE or **SYNC** to a note value (4 bars to 1/32, following the tempo or an external clock), **TRIG** NOTE
-  or FREE, **POL** bipolar or unipolar (LFO > LFO 2)
+  or FREE, **POL** bipolar or unipolar (LFO > LFO 2); two configurable ± destinations per screen across **LFO DEST**
+  and **LFO DEST 2** (PITCH/CUT/SHP/AMP/PAN/DUCK/CHO/DLY/REV/RATE/E1–E8), and **TRACK** on LFO 2 K4 routes a track's
+  LFO to another track (multiple incoming LFOs sum on the target)
 - **Modulation matrix:** 4 slots per track, MIDI controllers as sources, **S&H** and **SLEW** (a random value per
   LFO cycle, held or gliding), and **DEPTH** as a destination, so the matrix can modulate the LFO itself
 - **SPREAD** (EDIT > VOICE 3): the voices of a POLY or UNISON track alternate left and right of its PAN
@@ -86,7 +88,8 @@ Archived roadmap and future-hardware notes: [`ROADMAP.md`](ROADMAP.md). Current 
   **HALL**, ROOM or SPRING; HALL is a smooth stereo reverb, the default on a fresh start); master limiter
 - **FX layer:** hold FX for repeat, reverse, filter sweeps, tape stop, freeze, a harmonizer
   (OCT UP / OCT DN with shimmer), **FLANGER** and **PHASER** (in time with the tempo), **REV THROW** and **ECHO THROW**
-  (every track's reverb or delay send full while held), and mutes on the black keys;
+  (every track's reverb or delay send full while held), **GRAIN** (granular cloud with KNOB 4 depth) and **GLITCH**
+  (high-scatter granular bursts with rapidly varying grain size and speed, on F5 / G5 by default), and mutes on the black keys;
   any white key can hold any effect (hold the key in the layer and turn PRESETS); MENU > FX LATCH makes them toggle,
   so nothing has to stay held
 - **MOMENTARY:** hold LFO and turn a knob on HOME or a sound / FX page; let go of LFO and the value jumps back
@@ -103,7 +106,8 @@ Archived roadmap and future-hardware notes: [`ROADMAP.md`](ROADMAP.md). Current 
   grayscale, black and white, high contrast and NIGHT; type in sizes by role (what you read in the larger size,
   labels and hints in the smaller); MENU > LARGE for tall knob cards with larger labels and values; the menu in
   five tabs. The header shows the track and the **project slot of its pattern** ("1 A", "1 A*" once edited), the
-  play state and the tempo. HOME shows the oscilloscope or, with MENU > HOME TRACKS, **the four tracks** with their
+  play state and the tempo. HOME shows the mountain-range oscilloscope (nine receding frames of the latest
+  window) or, with MENU > HOME TRACKS, **the four tracks** with their
   steps playing (LEVELS: with the four tracks' levels on the knobs); the screen can go dark when the panel is left
   alone (MENU > SCREEN OFF); MENU > HELP shows a short hint when a page or a layer opens
 - **LEDs:** idle buttons and keys glow dim so the panel can be found in the dark (MENU > LEDS: OFF,
@@ -132,6 +136,15 @@ Archived roadmap and future-hardware notes: [`ROADMAP.md`](ROADMAP.md). Current 
   step grid, mixer, preset library, sample upload and recording with trim, the MENU settings; full backup and restore
   (everything but the FM6 voice bank: keep its .syx file);
   return to the official firmware; Felucca itself running in the browser
+
+## New in 1.8.8
+
+- **Configurable LFO destinations:** LFO > **LFO DEST** and **LFO DEST 2** replace the four fixed routings with two configurable destinations per screen, each with a bipolar ± **AMT** (K1/K3 pick the destination, K2/K4 the amount). Destinations include `OFF`, `PITCH`, `CUT`, `SHP`, `AMP`, `PAN`, `DUCK`, `CHO`, `DLY`, `REV`, `RATE` and the selected track's `E1`–`E8` engine parameters (on DRUM `E1`–`E8` are its lane levels). Several slots can target the same destination. Older projects and user presets keep their routed amounts; the old unipolar `AMP` amount migrates to the new signed form.
+- **Cross-track LFO routing:** LFO > **LFO 2** K4 **TRACK** routes a track's LFO to `SELF` (default), `T1`–`T4` or `DRM`. The target applies every incoming source's wave, rate, phase, fade and polarity to its own destinations/amounts, and multiple sources aimed at one target sum (clamped to full scale). Default self-routing remains bit-identical to earlier firmware; the routing is saved in projects and user presets.
+- **GRAIN and GLITCH live FX:** **GRAIN** is the LoomVibe-style hybrid granular cloud on the recent master signal (up to 24 overlapped triangle grains, random micro-pitch, pan, density and scatter, with KNOB 4 as wet/dry depth); **GLITCH** uses the same pool with high scatter and rapidly re-rolled random grain sizes, speeds and reversed grains. They default to **F5** and **G5** in the FX layer, can be assigned to any white key, stack with the buffer effects, and fade back to the dry signal when released. A 2048-frame history buffer keeps the pool/RAM budget.
+- **Mountain-range oscilloscope:** HOME's scope (and the MENU > LARGE strip) now stacks nine 64-point frames of the latest ~23 ms window: the newest trace sits at the bottom in full accent colour and each older frame recedes upward, narrower and fainter, auto-scaled to the loudest sample in the history.
+- **Patch-cable splash:** the power-on screen adapts the LoomVibe v2.0 neon woven patch-cable look to 240 × 240: six rainbow warp cables and four rainbow-gradient weft cables with glow, highlights, woven over/under bridges, metal-tipped patch plugs on every free end, a soft halo and stars, above the Loom FM-1 typography.
+- **Compatibility:** legacy projects and user presets load with the new LFO parameters at their self-routed / fixed-destination defaults, and projects saved by 1.8.8 keep the drum track's LFO and routing too. Existing key maps, mutes and parameter IDs stay valid.
 
 ## New in 1.8.4.4
 
@@ -332,7 +345,7 @@ The pages by button:
 | SEQ | 4x4 STEP, 4x4 PAT, 8x8 STEP, 8x8 PAT, DETAIL, AUTOMATION | SEQ TOOLS, on every page |
 | GLO | GLOBAL | the GLO layer (mutes, solos, levels, TAP tempo, D4: MIDI LEARN) |
 | SAVE | USER, PRESETS, PHRASES (the pattern loader), PROJECT, TOOLS | UNDO |
-| LFO | LFO, LFO 2, LFO DEST, MOD | MOMENTARY (with a knob) |
+| LFO | LFO, LFO 2, LFO DEST, LFO DEST 2, MACRO 1–4 | MOMENTARY (with a knob) |
 | EDIT | EDIT 1, EDIT 2, VOICE, VOICE 2, VOICE 3 (FM6 adds OPERATOR, OP ENV, OPERATOR 2; DRUM LANES; SLICE SLICES; ANALOG FILTER) | the EDIT layer (the engines; on DRUM the black keys mute lanes) |
 | FX, SCL, ENV, ARP | their pages (FX: INSERT and INSERT 2 after the SLICER) | FX and SCL: their layers |
 | REC | arms the track | the REC layer (CLEAR, CLICK, COUNT-IN, CLICK LEVEL) |

@@ -952,17 +952,24 @@ static void test_lfo_and_patch(void)
     assert(cur_page()->id[0] == P_LTRIG);
     assert(cur_page()->id[1] == P_LPOL);
     assert(cur_page()->id[2] == P_LPHASE);
+    assert(cur_page()->id[3] == P_LFOTRK);
 
-    /* Page 3: LFO DEST */
+    /* Page 3: LFO DEST (two configurable destinations) and Page 4: LFO DEST 2 */
     open_family(FAM_LFO);
     assert(strcmp(cur_page()->title, "LFO DEST") == 0);
     assert(cur_page()->graph == GR_LFO);
-    assert(cur_page()->id[0] == P_LD_PIT);
-    assert(cur_page()->id[1] == P_LD_FLT);
-    assert(cur_page()->id[2] == P_LD_SHP);
+    assert(cur_page()->id[0] == P_LD1DST);
+    assert(cur_page()->id[1] == P_LD_PIT);
+    assert(cur_page()->id[2] == P_LD2DST);
+    assert(cur_page()->id[3] == P_LD_FLT);
+    open_family(FAM_LFO);
+    assert(strcmp(cur_page()->title, "LFO DEST 2") == 0);
+    assert(cur_page()->id[0] == P_LD3DST);
+    assert(cur_page()->id[1] == P_LD_SHP);
+    assert(cur_page()->id[2] == P_LD4DST);
     assert(cur_page()->id[3] == P_LD_AMP);
 
-    /* Page 4: MACRO 1 */
+    /* Page 5: MACRO 1 */
     open_family(FAM_LFO);
     assert(strcmp(cur_page()->title, "MACRO 1") == 0);
     assert(cur_page()->graph == GR_MOD);
@@ -1017,6 +1024,7 @@ static void test_lfo_and_patch(void)
     open_family(FAM_LFO); /* Back to LFO */
     open_family(FAM_LFO); /* LFO 2 */
     open_family(FAM_LFO); /* LFO DEST */
+    open_family(FAM_LFO); /* LFO DEST 2 */
     open_family(FAM_LFO); /* MACRO 1 */
     assert(strcmp(cur_page()->title, "MACRO 1") == 0);
 
@@ -1076,7 +1084,7 @@ static void test_lfo_and_patch(void)
     go_home();
     assert(ui.home == 1);
     draw_graph();
-    printf("  FAM_LFO 7 pages (LFO, LFO 2, LFO DEST, MACRO 1..4), KNOB source, and multi-track destinations verified (OK)\n");
+    printf("  FAM_LFO 8 pages (LFO, LFO 2, LFO DEST, LFO DEST 2, MACRO 1..4), KNOB source, and multi-track destinations verified (OK)\n");
 }
 
 static void test_subtractive_and_track5_lock(void)
