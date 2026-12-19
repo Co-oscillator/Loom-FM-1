@@ -854,10 +854,30 @@ footer small { font-size: 11px; opacity: .8; }
   <div class="wb-card">
     <h2>📖 Loom FM-1 Illustrated Guide &amp; Interactive Reference Manual</h2>
     <div style="text-align:center; margin: 10px 0 16px;">
-      <img src="img/loom_splash.png" alt="Loom FM-1 v1.8.7 splash screen" style="width:min(100%, 340px); height:auto; border-radius:14px;">
+      <img src="img/loom_splash.png" alt="Loom FM-1 v1.8.8 splash screen" style="width:min(100%, 340px); height:auto; border-radius:14px;">
     </div>
     <p>Explore the 5-track groovebox architecture, master send effects, per-track insert DSP, and hardware keyboard shortcuts in an illustrated magazine format. Type in the search box below to instantly filter any parameter, button, or engine across the guide.</p>
     <input id="manual-search" class="wb-search" type="search" placeholder="🔍 Search shortcuts, buttons, menus, or parameter names (e.g. Scale, Resample, Save, Duck, Scrub, Slice, Chorus, Delay, Drive)...">
+
+    <!-- ARTICLE 0: NEW IN 1.8.8 -->
+    <div class="mag-card">
+      <div class="mag-aside">
+        <img src="img/loom_splash.png" alt="Loom FM-1 v1.8.8 neon patch-cable splash">
+        <div class="mag-caption">Loom FM-1 v1.8.8 · What's New</div>
+      </div>
+      <div class="mag-content">
+        <h4>✨ New in Loom FM-1 v1.8.8: Routed LFOs, Grain / Glitch FX, Mountain Scope &amp; Patch-Cable Splash</h4>
+        <p>The 1.8.8 firmware expands the LFO into a configurable cross-track modulator, adds two live granular performance effects, and refreshes HOME's scope and the power-on splash.</p>
+        <div class="mag-grid">
+          <div class="mag-pill"><strong>LFO DEST / LFO DEST 2:</strong> two configurable ± destinations per screen (K1/K3 destination, K2/K4 bipolar amount): <code>OFF</code>, <code>PITCH</code>, <code>CUT</code>, <code>SHP</code>, <code>AMP</code>, <code>PAN</code>, <code>DUCK</code>, <code>CHO</code>, <code>DLY</code>, <code>REV</code>, <code>RATE</code> and the track's <code>E1</code>–<code>E8</code> (drum lanes on <code>DRM</code>).</div>
+          <div class="mag-pill"><strong>LFO 2 K4 TRACK:</strong> route this track's LFO to <code>SELF</code>, <code>T1</code>–<code>T4</code> or <code>DRM</code>. The target uses its own destinations and amounts; multiple incoming LFOs sum (clamped), and default <code>SELF</code> is bit-identical to older firmware.</div>
+          <div class="mag-pill"><strong>GRAIN / GLITCH live FX:</strong> granular cloud and high-scatter glitch bursts with randomly varying grain size, speed and direction. Both default to <code>F5</code> and <code>G5</code> in the FX layer, are assignable, stack with the buffer effects, and use KNOB 4 as wet/dry depth.</div>
+          <div class="mag-pill"><strong>Mountain-range scope:</strong> HOME's oscilloscope stacks nine receding, shrinking and fading traces from the latest ~23 ms window; newest at the bottom in the accent colour, auto-scaled.</div>
+          <div class="mag-pill"><strong>Patch-cable splash:</strong> neon rainbow warp and weft patch cables with glow, woven bridges, metal-tipped plugs, halo and stars over the classic Loom FM-1 typography.</div>
+          <div class="mag-pill"><strong>Compatibility:</strong> older projects and user presets load with the new LFO fields at their self-routed/fixed destinations; legacy <code>AMP</code> amounts migrate to the signed form, and 1.8.8 projects also keep the drum track's LFO settings.</div>
+        </div>
+      </div>
+    </div>
 
     <!-- ARTICLE 1: 5-TRACK ARCHITECTURE & SHORTCUTS -->
     <div class="mag-card">
@@ -1151,11 +1171,11 @@ footer small { font-size: 11px; opacity: .8; }
     <div class="mag-card">
       <div class="mag-aside">
         <img src="img/patch.png" alt="Patch Modulation Matrix Screen">
-        <div class="mag-caption">Patch Modulation Matrix (LFO Menu Pages 4–7)</div>
+        <div class="mag-caption">Patch Modulation Matrix (LFO Menu Pages 5–8)</div>
       </div>
       <div class="mag-content">
         <h4>🎚️ Multi-Track Patch &amp; Macro Modulation Matrix (LFO Menu Pages 4–7)</h4>
-        <p>Loom FM-1 features a comprehensive 4-knob performance macro matrix accessible by tapping the <strong>LFO</strong> button to open pages 4 through 7 (<code>MACRO 1 4/7</code> through <code>MACRO 4 7/7</code>). A single physical macro knob can simultaneously modulate up to <strong>three completely independent parameters across any combination of tracks</strong> with precision bipolar attenuation:</p>
+        <p>Loom FM-1 features a comprehensive 4-knob performance macro matrix accessible by tapping the <strong>LFO</strong> button to open pages 5 through 8 (<code>MACRO 1 5/8</code> through <code>MACRO 4 8/8</code>). A single physical macro knob can simultaneously modulate up to <strong>three completely independent parameters across any combination of tracks</strong> with precision bipolar attenuation:</p>
         <div class="mag-grid">
           <div class="mag-pill"><strong>3 Destination Slots per Knob (P1, P2, P3):</strong> Each macro knob (1–4) controls up to three simultaneous parameter targets with a single twist.</div>
           <div class="mag-pill"><strong>Cross-Track Routing (Any Track):</strong> Target assignments are freely assignable across Track 1 through 4 (<code>T1</code>–<code>T4</code>) or the Drum track (<code>DRM</code>). For example, a single macro turn can open the synth cutoff on <code>T1</code>, duck pad volume on <code>T2</code>, and pitch up the kick drum on <code>DRM</code> simultaneously.</div>
@@ -1274,7 +1294,7 @@ footer small { font-size: 11px; opacity: .8; }
 
 
 <footer>
-  <small class="version">v1.8.7</small><br>
+  <small class="version">v1.8.8</small><br>
   Loom FM-1 Groovebox · Built on Felucca / SLOOP core · <a href="https://www.gnu.org/licenses/gpl-3.0.html">GPL-3.0</a> · DotGothic16 font, <a href="fonts/OFL.txt">SIL OFL 1.1</a><br>
   <div style="margin-top:6px;">
     Explore more: <a href="video.html" style="color:#00E5FF; text-decoration:none; margin-right:12px;" target="_blank">🎬 1080p Video Overview</a> · <a href="https://github.com/Co-oscillator/Loom-Pi" style="color:#5fe08a; text-decoration:none;">Loom Pi</a> · <a href="https://github.com/Co-oscillator/loom-groovebox" style="color:#5fe08a; text-decoration:none;">Loom for Android</a> · <a href="https://github.com/Co-oscillator/Loom-FM-1" style="color:#5fe08a; text-decoration:none;">Loom FM-1 GitHub</a>
@@ -3156,7 +3176,7 @@ async function initFirmwareUpdater() {
     stockBtn.disabled = writing || !stockVerified;
   };
 
-  const FW_VERSION = "v1.8.7";
+  const FW_VERSION = "v1.8.8";
   // Auto-load bundled loom-groovebox.fswc
   try {
     let r = await fetch("loom-groovebox.fswc", { cache: "no-store" });
