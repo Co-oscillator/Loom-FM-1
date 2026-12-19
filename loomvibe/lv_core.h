@@ -984,7 +984,7 @@ static void lv_scope_update(void)
     uint32_t now = fm1_ms;
     uint32_t dt = now - lv_scope_last_ms;
     lv_scope_last_ms = now;
-    uint32_t bpm = (uint32_t)clamp((int)song.g[G_BPM], 40, 240);
+    uint32_t bpm = (uint32_t)clamp((int)song.g[G_BPM], 12, 240);
     uint64_t ph = (uint64_t)lv_scope_phase + (uint64_t)dt * bpm;
     uint32_t steps = (uint32_t)(ph / LV_SCOPE_TICK);
     lv_scope_phase = (uint32_t)(ph % LV_SCOPE_TICK);

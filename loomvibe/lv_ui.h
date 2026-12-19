@@ -3056,7 +3056,7 @@ static void lv_draw_scope(int x, int y, int w, int h, uint32_t ecol)
     {
         char sb[24]; sb[0] = 0;
         lv_str_cat(sb, sizeof sb, "1/16 · ");
-        char tb[8]; vg_itoa(lv_clamp((int)song.g[G_BPM], 40, 240), tb);
+        char tb[8]; vg_itoa(lv_clamp((int)song.g[G_BPM], 12, 240), tb);
         lv_str_cat(sb, sizeof sb, tb);
         lv_str_cat(sb, sizeof sb, " BPM");
         vg_text(sb, x + w - 7, y + 6, VG_SMALL, lc, VG_RIGHT);
@@ -4856,8 +4856,8 @@ void vibe_on_event(const vibe_event *e)
         break;
     case VIBE_EV_TRANSPORT:
         if (e->id == VIBE_TRANSPORT_TEMPO) {
-            if (e->value >= 20.0f && e->value <= 400.0f)
-                song.g[G_BPM] = (int16_t)lv_clamp(lv_round(e->value), 40, 240);
+            if (e->value >= 12.0f && e->value <= 400.0f)
+                song.g[G_BPM] = (int16_t)lv_clamp(lv_round(e->value), 12, 240);
         } else if (e->id == VIBE_TRANSPORT_PLAY) {
             lv_q_transport(e->down ? 1 : 2);
         }

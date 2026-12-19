@@ -42,7 +42,7 @@ static __attribute__((noinline)) void midi_clock_pulse(uint32_t ms)
         midi_clock.tempo_ms = ms;
         midi_clock.tempo_n = 0;
         /* Six clocks are a quarter of a beat. Reject gaps and corrupt bursts. */
-        if (dt >= 62u && dt <= 375u) {
+        if (dt >= 62u && dt <= 1250u) {
             uint32_t old_beat = beat_samples(), new_beat = (uint32_t)FS * dt / 250u;
             if (song.playing && new_beat != old_beat) {
                 uint32_t i, ratio = (new_beat << 12) / old_beat;
@@ -62,13 +62,13 @@ static __attribute__((noinline)) void midi_clock_pulse(uint32_t ms)
                     clk_pos = (uint32_t)(((uint64_t)clk_pos * ratio + 2048u) >> 12);
             }
             midi_beat_samples = new_beat;
-            song.g[G_BPM] = (int16_t)clamp((int32_t)((15000u + dt / 2u) / dt), 40, 240);
+            song.g[G_BPM] = (int16_t)clamp((int32_t)((15000u + dt / 2u) / dt), 12, 240);
         }
     }
     if (song.playing) {
         if (midi_clock.have_pulse) {
             uint32_t interval = ms - midi_clock.last_ms;
-            if (interval >= 8u && interval <= 80u)
+            if (interval >= 8u && interval <= 260u)
                 midi_clock.interval_ms = interval;
             q = beat_samples() + midi_clock.rem;
             midi_clock.pos += q / 24u;
