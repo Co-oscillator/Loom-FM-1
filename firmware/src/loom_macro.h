@@ -24,10 +24,14 @@ enum {
 
 #define NMACROS 4u
 #define NMACRO_DESTS 3u
+#define MACRO_DEST_MFILTER 15u   /* master output filter (LP/HP sweep, trk ignored) */
+#define MACRO_DEST_MRESO 16u     /* master output resonance (trk ignored) */
+#define MACRO_DEST_N 17u
 
 /* Macro destination:
  * trk:  0: T1, 1: T2, 2: T3, 3: T4, 4: DRM
- * dest: 0: OFF, 1: PITCH, 2: CUT, 3: AMP, 4: PAN, 5: DLY, 6: REV, 7..14: E0..E7 (or LN0..LN7)
+ * dest: 0: OFF, 1: PITCH, 2: CUT, 3: AMP, 4: PAN, 5: DLY, 6: REV, 7..14: E0..E7 (or LN0..LN7),
+ *       15: MACRO_DEST_MFILTER, 16: MACRO_DEST_MRESO (master output, all tracks; trk ignored)
  * amt:  -64 .. +63 (-100% .. +100%)
  */
 typedef struct {

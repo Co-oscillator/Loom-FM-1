@@ -284,7 +284,8 @@ int main(void)
     ok = P_SLCR == 45 && P_SLDEPTH + 1 == P_M1SRC && P_M4AMT + 1 == P_FM1_ATK && P_FM4_LEVEL + 1 == P_CHRD &&
          P_VOIC + 1 == P_LN0 && P_LN7 + 1 == P_LSYNC && P_SQNT + 1 == P_SPRD && P_SPRD + 1 == P_ITYPE &&
          P_IMIX + 1 == P_FTYPE && P_ESYNC + 1 == P_CMOOD && P_CCMPX + 1 == P_AWEIRD && P_AWEIRD + 1 == P_LD1DST &&
-         P_LD4DST + 1 == P_LFOTRK && P_LFOTRK + 1 == P_E0 && P_E0 == 111 && P_COUNT == 119;
+         P_LD4DST + 1 == P_LFOTRK && P_LFOTRK + 1 == P_MFILT && P_MFILT + 1 == P_MRES && P_MRES + 1 == P_E0 &&
+         P_E0 == 113 && P_COUNT == 121;
     for (i = 0; i < 45u; i++)
         ok &= v[i] == (i == P_LD_AMP ? ld_amp_legacy((int16_t)(2000 + i)) : (int16_t)(2000 + i));
     for (i = P_SLCR; i < P_E0; i++)
@@ -292,6 +293,23 @@ int main(void)
     for (i = 0; i < 8u; i++)
         ok &= v[P_E0 + i] == (int16_t)(2000 + 45 + i);
     bad += check("old record (np 53): SLICER and matrix defaults, E0..E7 kept", ok);
+    /* a 1.8.8 record (P_COUNT 119, P_E0 111): old engine ids 111..118 move up by two into P_E0..P_E0+7,
+     * the two new master parameters take their defaults, old signed AMP amounts are not re-migrated */
+    memset(&r, 0, sizeof r);
+    r.ver = 4;
+    r.np = 119;
+    for (i = 0; i < 119u; i++)
+        up_set_value(&r, i, (int16_t)(i < 111u ? (int32_t)i : (int32_t)(i - 100)));
+    up_set_value(&r, P_LD_AMP, -17);
+    up_params(&r, v, def);
+    ok = P_E0 == 113 && P_COUNT == 121;
+    for (i = 0; i < 111u; i++)
+        ok &= v[i] == (i == P_LD_AMP ? -17 : (int16_t)i);
+    ok &= v[P_MFILT] == def[P_MFILT] && v[P_MRES] == def[P_MRES];
+    for (i = 0; i < 8u; i++)
+        ok &= v[P_E0 + i] == (int16_t)(111u + i - 100u);
+    bad += check("1.8.8 record (np 119): engine values moved to P_E0, new masters default, AMP kept signed", ok);
+    r.ver = 2;
     /* a record saved before the modulation matrix (P_COUNT 57, P_E0 49): the twelve matrix parameters (just
      * before P_E0) take their defaults (every slot OFF), the SLICER and everything else keep their ids */
     r.np = 57;

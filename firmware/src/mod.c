@@ -182,6 +182,8 @@ static __attribute__((noinline)) int mod_begin(track_t *t)
             const macro_dest_t *dst = &mc->dest[d];
             if (!dst->dest || !dst->amt || dst->trk != t_idx)
                 continue;
+            if (dst->dest >= MACRO_DEST_MFILTER)
+                continue;                               /* master filter/resonance: global, in fx.c master_filter_block */
 
             mod.on = 1;
             uint32_t did = dst->dest;

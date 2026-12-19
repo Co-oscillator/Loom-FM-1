@@ -41,7 +41,8 @@ static void reset_fx(void)
 static int test_lfo_params(void)
 {
     int ok = 1;
-    ok &= P_COUNT == 119 && P_E0 == 111 && P_LD1DST == P_AWEIRD + 1 && P_LD4DST + 1 == P_LFOTRK && P_LFOTRK + 1 == P_E0;
+    ok &= P_COUNT == 121 && P_E0 == 113 && P_LD1DST == P_AWEIRD + 1 && P_LD4DST + 1 == P_LFOTRK &&
+          P_LFOTRK + 1 == P_MFILT && P_MFILT + 1 == P_MRES && P_MRES + 1 == P_E0;
     ok &= TP[P_LD1DST].def == LD_PITCH && TP[P_LD2DST].def == LD_CUT && TP[P_LD3DST].def == LD_SHP &&
           TP[P_LD4DST].def == LD_AMP && TP[P_LFOTRK].def == 0 && TP[P_LFOTRK].max == NTRK;
     ok &= TP[P_LD_PIT].min == -64 && TP[P_LD_PIT].max == 63 && TP[P_LD_AMP].min == -64 && TP[P_LD_AMP].max == 63 &&
@@ -49,7 +50,7 @@ static int test_lfo_params(void)
           str_eq(TP[P_LD1DST].label, "DEST1") && !strcmp(N_LFOTRK[0], "SELF") && !strcmp(N_LFDST[LD_PAN], "PAN") &&
           !strcmp(N_LFDST[LD_E8], "E8");
     ok &= ld_amp_legacy(0) == 0 && ld_amp_legacy(127) == 63 && ld_amp_legacy(100) == 50;
-    check("LFO parameters: 119 total, configurable DEST1..4 + TRACK route, AMT1..4 bipolar, legacy AMP map", ok);
+    check("LFO parameters: 121 total, configurable DEST1..4 + TRACK route, AMT1..4 bipolar, legacy AMP map", ok);
     return ok ? 0 : 1;
 }
 

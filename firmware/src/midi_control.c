@@ -214,7 +214,7 @@ static int midi_track_held(uint32_t track)
 #define MCC_RES 0xFFu
 static const uint8_t MIDI_CC_MAP[][2] = {
     {5, P_GLIDE}, {7, P_LEVEL}, {10, P_PAN}, {71, MCC_RES}, {72, P_REL}, {73, P_ATK}, {74, MCC_CUT}, {75, P_DEC},
-    {91, P_REV}, {93, P_CHOR}, {94, P_DLY},
+    {76, P_MFILT}, {77, P_MRES}, {91, P_REV}, {93, P_CHOR}, {94, P_DLY},
 };
 /* per engine (ENGINES[] order): CC74's E index + 1 in the high nibble, CC71's in the low one, 0 = none */
 static const uint8_t MIDI_CC_ENG[NENGINES] = {
@@ -233,6 +233,8 @@ static void midi_cc_set(track_t *t, uint32_t id, uint32_t value)
     if (d->max <= d->min || t->p[id] == v)
         return;
     t->p[id] = (int16_t)v;
+    if (id == P_MFILT || id == P_MRES)
+        master_sync_from(id, (int16_t)v);
     (void)motion_capture(t, id, (int16_t)v);
 }
 /* MIDI LEARN (1.5, Discussion #170): up to ML_N CCs, each set to one parameter of one track, whatever channel it

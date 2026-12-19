@@ -1392,6 +1392,102 @@ static __attribute__((noinline)) void scope_take_mix(uint32_t n)
         scope_buf[scope_w++ & (SCOPE_N - 1u)] = (int16_t)clamp(mix_l[i] + wet[i], -32767, 32767);
 }
 
+/* 1.8.8.x: master output filter (combo low-pass / high-pass sweep) + resonance, after the master chain and
+ * the FX layer, before the scope/USB/DAC. P_MFILT (global, mirrored in every track) is -64..63: 0 bypass,
+ * negative sweeps the low-pass down, positive sweeps the high-pass up; P_MRES 0..127 is the resonance.
+ * The per-block LFO destinations and the knob macros add to the stored values here. 0/0 stays bit-identical. */
+#define MF_LOW (28 << 8)        /* ~114 Hz at the low end of the sweep */
+#define MF_TOP (126 << 8)       /* ~15 kHz when open */
+static struct {
+    int32_t lc, hc, la, ha, reso;
+    tsvf_t lp, hp;
+    int32_t lz[4], hz[4];
+} mf = { .lc = MF_TOP, .hc = MF_LOW };
+static inline int32_t mf_tsvf(int32_t x, int32_t *ic1, int32_t *ic2, const tsvf_t *c, int32_t kd, int hp)
+{
+    int32_t v3 = x - *ic2;
+    int32_t v1 = (c->a1 * *ic1 + c->a2 * v3) >> 13;
+    int32_t v2 = *ic2 + ((c->a2 * *ic1 + c->a3 * v3) >> 13);
+    *ic1 = clamp(2 * v1 - *ic1, -150000, 150000);
+    *ic2 = clamp(2 * v2 - *ic2, -150000, 150000);
+    return hp ? x - ((kd * v1) >> 12) - v2 : v2;
+}
+static __attribute__((noinline)) void master_macro_off(int32_t *fo, int32_t *ro)
+{
+    int32_t f = 0, r = 0;
+    for (uint32_t m = 0; m < NMACROS; m++) {
+        const macro_t *mc = &loom_macros[m];
+        uint32_t s = mc->src;
+        if (!s || s >= MS_N)
+            continue;
+        int32_t x;
+        if (s == MS_KNOB) {
+            x = (int32_t)mc->val * 258;
+        } else {
+            const track_t *st = &trk[m < NTRK ? m : 0];
+            x = mod_tsrc(st, s, mulq15(st->lfo_val, st->lfo_fade));
+        }
+        for (uint32_t d = 0; d < NMACRO_DESTS; d++) {
+            const macro_dest_t *dst = &mc->dest[d];
+            if (!dst->amt || (dst->dest != MACRO_DEST_MFILTER && dst->dest != MACRO_DEST_MRESO))
+                continue;
+            if (dst->dest == MACRO_DEST_MFILTER) {
+                int32_t xx = s == MS_KNOB ? (x - 16384) * 2 : x;   /* knob centre = bypass, 0..127 sweeps LP -> HP */
+                f += (((xx * dst->amt) >> 6) * (TP[P_MFILT].max - TP[P_MFILT].min)) >> 15;
+            } else {
+                r += (((x * dst->amt) >> 6) * (TP[P_MRES].max - TP[P_MRES].min)) >> 15;
+            }
+        }
+    }
+    *fo = f;
+    *ro = r;
+}
+static __attribute__((noinline)) void master_filter_block(int32_t *out, uint32_t n)
+{
+    int32_t fo, ro;
+    master_macro_off(&fo, &ro);
+    int32_t v = clamp((int32_t)trk[0].p[P_MFILT] + fo + master_lfo_off[0], TP[P_MFILT].min, TP[P_MFILT].max);
+    int32_t res = clamp((int32_t)trk[0].p[P_MRES] + ro + master_lfo_off[1], TP[P_MRES].min, TP[P_MRES].max);
+    mf.reso += clamp(res - mf.reso, -4, 4);
+    int32_t vp = v < 0 ? v * 100 / 64 : v * 100 / 63;
+    int32_t lt = MF_TOP, ht = MF_LOW;
+    if (vp < 0)
+        lt = MF_TOP + vp * (MF_TOP - MF_LOW) / 100;
+    else if (vp > 0)
+        ht = MF_LOW + vp * (MF_TOP - MF_LOW) / 100;
+    mf.lc += clamp(lt - mf.lc, -384, 384);
+    mf.hc += clamp(ht - mf.hc, -384, 384);
+    int32_t lon = (vp < 0 || mf.lc < MF_TOP) ? 32768 : 0;
+    int32_t hon = (vp > 0 || mf.hc > MF_LOW) ? 32768 : 0;
+    mf.la += clamp(lon - mf.la, -SL_SLOPE, SL_SLOPE);
+    mf.ha += clamp(hon - mf.ha, -SL_SLOPE, SL_SLOPE);
+    if (!mf.la && !mf.ha) {
+        mf.lz[0] = mf.lz[1] = mf.lz[2] = mf.lz[3] = 0;
+        mf.hz[0] = mf.hz[1] = mf.hz[2] = mf.hz[3] = 0;
+        return;
+    }
+    int32_t kd = 4096 - mf.reso * 3504 / 127;      /* Q12 damping: 1.0 clean .. 0.145 resonant */
+    tsvf_coef_k(&mf.lp, mf.lc, kd);
+    tsvf_coef_k(&mf.hp, mf.hc, kd);
+    for (uint32_t i = 0; i < n; i++) {
+        int32_t l = out[2u * i], r = out[2u * i + 1u];
+        if (mf.la) {
+            int32_t fl = mf_tsvf(l, &mf.lz[0], &mf.lz[1], &mf.lp, kd, 0);
+            int32_t fr = mf_tsvf(r, &mf.lz[2], &mf.lz[3], &mf.lp, kd, 0);
+            l = pf_mix(l, fl, mf.la);
+            r = pf_mix(r, fr, mf.la);
+        }
+        if (mf.ha) {
+            int32_t fl = mf_tsvf(l, &mf.hz[0], &mf.hz[1], &mf.hp, kd, 1);
+            int32_t fr = mf_tsvf(r, &mf.hz[2], &mf.hz[3], &mf.hp, kd, 1);
+            l = pf_mix(l, fl, mf.ha);
+            r = pf_mix(r, fr, mf.ha);
+        }
+        out[2u * i] = softclip(l);
+        out[2u * i + 1u] = softclip(r);
+    }
+}
+
 /* the master with the FX layer's effects between its level and master_out (perform.c) */
 static __attribute__((noinline)) void perf_master(int32_t *out, uint32_t n)
 {
@@ -1416,6 +1512,7 @@ static void mix_block(int32_t *out, uint32_t n)
     int perf;
     int32_t mg = fx_usb_fixed ? MASTER_FULL : (int32_t)song.master_q12;   /* (USB LEVEL FIXED: MASTER after) */
     sidechain_tick(n);
+    master_lfo_reset();                                 /* the LFO destinations of the master filter/resonance */
     for (i = 0; i < n; i++)
         send_c[i] = send_d[i] = send_r[i] = mix_l[i] = mix_r[i] = 0;
     events_block(n);
@@ -1452,15 +1549,16 @@ static void mix_block(int32_t *out, uint32_t n)
         scope_take_mix(n);
     if (perf) {
         perf_master(out, n);
-        return;
+    } else {
+        for (i = 0; i < n; i++) {
+            int32_t l = (((mix_l[i] + wet[i]) >> 2) * mg) >> 10;
+            int32_t r = (((mix_r[i] + wet[i]) >> 2) * mg) >> 10;
+            master_out(&l, &r);
+            out[2u * i] = l;
+            out[2u * i + 1u] = r;
+        }
     }
-    for (i = 0; i < n; i++) {
-        int32_t l = (((mix_l[i] + wet[i]) >> 2) * mg) >> 10;
-        int32_t r = (((mix_r[i] + wet[i]) >> 2) * mg) >> 10;
-        master_out(&l, &r);
-        out[2u * i] = l;
-        out[2u * i + 1u] = r;
-    }
+    master_filter_block(out, n);
 }
 
 /* the synth master's state used to be plain file-scope variables (the host tests still poke them to

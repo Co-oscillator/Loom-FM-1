@@ -1210,6 +1210,7 @@ static int project_restore_runtime(const project_t *input)
     song.sc[1] = p->sc[1] <= 50 ? p->sc[1] : 1;
     song.sc[2] = p->sc[2] <= 127 ? p->sc[2] : 64;
     song.sc[3] = p->sc[3] & 3;
+    master_sync_all();                                  /* global master filter/resonance: track 1's copies are canonical */
     song.sel = (uint8_t)(p->sel < NTRK ? p->sel : 0u);
     fm1_irq_on();
     proj_name_get(proj_name, (const uint8_t *)p->name);

@@ -67,6 +67,7 @@ static const struct { const char *title, *hint; } HELP_PAGE[] = {
     {"MIXER", "[K4]MUTE[ALGO]TRACK[HOME]MACROS"},
     {"MACROS", "[K1-4]MACRO[ALGO]TRACK[HOME]MIXER"},
     {"GLOBAL", "[K1]BPM[GLO]HOLD: TAP"},
+    {"MASTER", "[K1]LP / HP[K2]RESO"},
 };
 #define H_HOME "[PRESETS]SOUND[HOME]HOLD: MENU"
 #define H_LEVELS "[K1-4]T1-T4 LEVEL[HOME]MIXER"

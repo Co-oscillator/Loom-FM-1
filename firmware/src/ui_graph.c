@@ -3755,20 +3755,24 @@ static void draw_home_tracks(void)
 /* HOME oscilloscope (1.8.8): the LoomVibe mountain range. Nine 64-point frames of the latest ~23 ms window
  * recede upwards, each older frame narrower and fainter, newest at the bottom in the accent colour; auto-scaled
  * to the loudest sample in the history. In silence the frames are flat receding lines. (MENU > SCREEN OFF keeps
- * it from staying on the panel for hours.) */
+ * it from staying on the panel for hours.)
+ * 1.8.9: the history advances one frame per 1/16 note at the current tempo (the global BPM, or the measured
+ * external MIDI clock when G_CLOCK runs it); recede and fade are interpolated continuously between frames, so the
+ * whole trail moves faster at faster tempi. */
 static int16_t scope_hist[SCOPE_FRAMES][SCOPE_PTS] __attribute__((section(".pool")));
-static uint32_t scope_last_w;
-static void scope_update(void)
+static uint32_t scope_last_ms, scope_last_w, scope_frac_q16;
+static uint8_t scope_started;
+static uint32_t scope_step_ms(void)
 {
-    uint32_t w = scope_w, avail, win, base, p, k;
+    uint32_t q = beat_samples();                    /* samples per quarter note (follows external clock too) */
+    uint32_t ms = (q * 1000u) / (FS * 4u);         /* one 1/16 note */
+    return ms ? ms : 1u;
+}
+static void scope_capture(uint32_t w)
+{
+    uint32_t avail = w < SCOPE_N ? w : SCOPE_N, win = SCOPE_WIN < avail ? SCOPE_WIN : avail;
+    uint32_t base, p, k;
     int32_t sum, cnt;
-    if (w == scope_last_w)
-        return;
-    scope_last_w = w;
-    for (k = SCOPE_FRAMES - 1u; k > 0u; k--)
-        memcpy(scope_hist[k], scope_hist[k - 1u], sizeof scope_hist[0]);
-    avail = w < SCOPE_N ? w : SCOPE_N;
-    win = SCOPE_WIN < avail ? SCOPE_WIN : avail;
     if (win < 2u) {
         memset(scope_hist[0], 0, sizeof scope_hist[0]);
         return;
@@ -3788,9 +3792,46 @@ static void scope_update(void)
         scope_hist[0][p] = (int16_t)(cnt ? clamp(sum / cnt, -32768, 32767) : 0);
     }
 }
+static void scope_update(void)
+{
+    uint32_t step = scope_step_ms(), elapsed, raw, steps, k;
+    if (!scope_started) {
+        scope_started = 1;
+        scope_last_ms = fm1_ms;
+        scope_last_w = scope_w;
+        scope_frac_q16 = 0;
+        scope_capture(scope_w);
+        return;
+    }
+    if (scope_w == scope_last_w)
+        return;                         /* no new audio (host UI without the audio ISR): hold the last picture */
+    scope_last_w = scope_w;
+    elapsed = fm1_ms - scope_last_ms;
+    raw = elapsed / step;
+    if (!raw)
+        goto frac_only;
+    steps = raw > SCOPE_FRAMES ? SCOPE_FRAMES : raw;
+    if (steps >= SCOPE_FRAMES) {
+        memset(scope_hist, 0, sizeof scope_hist);
+    } else {
+        for (k = SCOPE_FRAMES - 1u; k >= steps; k--)
+            memcpy(scope_hist[k], scope_hist[k - steps], sizeof scope_hist[0]);
+        for (k = 0; k < steps; k++)
+            memset(scope_hist[k], 0, sizeof scope_hist[0]);
+    }
+    scope_capture(scope_w);
+    if (raw > SCOPE_FRAMES)                         /* a long stall (page hidden): drop the backlog */
+        scope_last_ms = fm1_ms - (elapsed % step);
+    else
+        scope_last_ms += steps * step;
+frac_only:
+    elapsed = fm1_ms - scope_last_ms;
+    scope_frac_q16 = elapsed >= step ? 65535u : (elapsed * 65536u) / step;
+}
 static void graph_scope(uint16_t c)
 {
     int32_t peak = 0, h = (int32_t)cv_h, base_pad, dy, scale, age, p;
+    int32_t span_q16 = (int32_t)SCOPE_FRAMES << 16;
     uint32_t f;
     scope_update();
     for (f = 0; f < SCOPE_FRAMES; f++)
@@ -3807,17 +3848,26 @@ static void graph_scope(uint16_t c)
         dy = 2;
     scale = peak > 24 ? ((h * 18 / 100) * 256) / peak : 0;
     for (age = (int32_t)SCOPE_FRAMES - 1; age >= 0; age--) {
-        int32_t fp = (int32_t)(SCOPE_FRAMES - (uint32_t)age) * 100 / (int32_t)SCOPE_FRAMES;   /* 11 .. 100 */
-        int32_t alpha = 5 + (95 * fp * fp) / 10000;
-        uint16_t col = ux_mix(T_SURF, c, alpha > 100 ? 100 : alpha);
-        int32_t wf = 100 - age * 4, ww, xx, by, shrink, px = 0, py = 0;
+        int32_t age_q16 = (age << 16) + (int32_t)scope_frac_q16;
+        int32_t fp = ((span_q16 - age_q16) * 100) / span_q16;   /* 100 newest .. 0 just past oldest */
+        int32_t alpha, wf, ww, xx, by, shrink, px = 0, py = 0;
+        uint16_t col;
+        if (fp < 0)
+            fp = 0;
+        if (fp > 100)
+            fp = 100;
+        alpha = fp ? 5 + (95 * fp * fp) / 10000 : 0;
+        if (!alpha)
+            continue;
+        col = ux_mix(T_SURF, c, alpha > 100 ? 100 : alpha);
+        wf = 100 - (age_q16 * 4) / 65536;
         if (wf < 55)
             wf = 55;
         ww = PANEL_W * wf / 100;
         if (ww < 20)
             ww = 20;
         xx = PANEL_X0 + (PANEL_W - ww) / 2;
-        by = h - base_pad - age * dy;
+        by = h - base_pad - (age_q16 * dy) / 65536;
         shrink = 55 + 45 * fp / 100;
         for (p = 0; p < (int32_t)SCOPE_PTS; p++) {
             int32_t qx = xx + (int32_t)((p * (ww - 1)) / ((int32_t)SCOPE_PTS - 1));

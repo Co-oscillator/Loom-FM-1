@@ -160,6 +160,7 @@ static const icon_map_t ICON_MAP[] = {
     {"NOTE", ICON_PITCH}, {"STEP", ICON_STEPS}, {"FLAG", ICON_ACCENT}, {"ACC", ICON_ACCENT}, {"LANE", ICON_DRUM}, {"HIT", ICON_GATE}, {"SLD", ICON_SLIDE},
     {"TRACK", ICON_MIX},                  /* TRACKS page (LEVEL, LEN, PAN: above) */
     {"SLCR", ICON_SLICE}, {"PAT", ICON_STEPS}, {"DEPTH", ICON_MIX},   /* SLICER page (RATE: param_icon) */
+    {"M.FLT", ICON_CUTOFF}, {"M.RES", ICON_RESO},
 };
 
 static uint32_t icon_for_label(const char *l)
@@ -245,6 +246,8 @@ uint32_t macro_dest_icon(uint8_t trk_idx, uint8_t dest_id)
         ICON_NONE, ICON_PITCH, ICON_CUTOFF, ICON_LEVEL, ICON_PAN, ICON_DELAY, ICON_REVERB
     };
     if (dest_id <= 6) return COMMON_ICONS[dest_id];
+    if (dest_id == MACRO_DEST_MFILTER) return ICON_CUTOFF;
+    if (dest_id == MACRO_DEST_MRESO) return ICON_RESO;
     if (dest_id >= 7 && dest_id <= 14) {
         uint8_t ep = dest_id - 7;
         if (trk_idx == 4) return ICON_ACCENT;

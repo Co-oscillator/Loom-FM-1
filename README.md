@@ -1,6 +1,6 @@
 # Loom FM-1
 
-![Loom FM-1 v1.8.8 splash screen](docs/loom-splash.png)
+![Loom FM-1 v1.8.9 splash screen](docs/loom-splash.png)
 
 [![License: GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-blue.svg)](LICENSE)
 
@@ -77,7 +77,7 @@ Archived roadmap and future-hardware notes: [`ROADMAP.md`](ROADMAP.md). Current 
   MONO / LEGATO / UNISON
 - **LFO:** RATE or **SYNC** to a note value (4 bars to 1/32, following the tempo or an external clock), **TRIG** NOTE
   or FREE, **POL** bipolar or unipolar (LFO > LFO 2); two configurable ± destinations per screen across **LFO DEST**
-  and **LFO DEST 2** (PITCH/CUT/SHP/AMP/PAN/DUCK/CHO/DLY/REV/RATE/E1–E8), and **TRACK** on LFO 2 K4 routes a track's
+  and **LFO DEST 2** (PITCH/CUT/SHP/AMP/PAN/DUCK/CHO/DLY/REV/RATE/M.FLT/M.RES/E1–E8), and **TRACK** on LFO 2 K4 routes a track's
   LFO to another track (multiple incoming LFOs sum on the target)
 - **Modulation matrix:** 4 slots per track, MIDI controllers as sources, **S&H** and **SLEW** (a random value per
   LFO cycle, held or gliding), and **DEPTH** as a destination, so the matrix can modulate the LFO itself
@@ -85,7 +85,8 @@ Archived roadmap and future-hardware notes: [`ROADMAP.md`](ROADMAP.md). Current 
 - **ENV SYNC** (ENV > ENV DEST): the envelope's attack, decay and release as note values of the tempo
 - **Effects:** distortion, an **INSERT** (drives, CRUSH, phaser, flanger, chorus, with a dry / wet MIX) and the
   SLICER per track; chorus, delay (in time with the tempo, dotted values included) and reverb sends (the reverb as
-  **HALL**, ROOM or SPRING; HALL is a smooth stereo reverb, the default on a fresh start); master limiter
+  **HALL**, ROOM or SPRING; HALL is a smooth stereo reverb, the default on a fresh start); **MASTER** output filter
+  (combo low-pass / high-pass sweep) and resonance; master limiter
 - **FX layer:** hold FX for repeat, reverse, filter sweeps, tape stop, freeze, a harmonizer
   (OCT UP / OCT DN with shimmer), **FLANGER** and **PHASER** (in time with the tempo), **REV THROW** and **ECHO THROW**
   (every track's reverb or delay send full while held), **GRAIN** (granular cloud with KNOB 4 depth) and **GLITCH**
@@ -106,8 +107,8 @@ Archived roadmap and future-hardware notes: [`ROADMAP.md`](ROADMAP.md). Current 
   grayscale, black and white, high contrast and NIGHT; type in sizes by role (what you read in the larger size,
   labels and hints in the smaller); MENU > LARGE for tall knob cards with larger labels and values; the menu in
   five tabs. The header shows the track and the **project slot of its pattern** ("1 A", "1 A*" once edited), the
-  play state and the tempo. HOME shows the mountain-range oscilloscope (nine receding frames of the latest
-  window) or, with MENU > HOME TRACKS, **the four tracks** with their
+  play state and the tempo. HOME shows the tempo-linked mountain-range oscilloscope (nine receding frames of the latest
+  window, advancing at 1/16-note tempo) or, with MENU > HOME TRACKS, **the four tracks** with their
   steps playing (LEVELS: with the four tracks' levels on the knobs); the screen can go dark when the panel is left
   alone (MENU > SCREEN OFF); MENU > HELP shows a short hint when a page or a layer opens
 - **LEDs:** idle buttons and keys glow dim so the panel can be found in the dark (MENU > LEDS: OFF,
@@ -129,13 +130,21 @@ Archived roadmap and future-hardware notes: [`ROADMAP.md`](ROADMAP.md). Current 
   CH13-16 (another block of four, e.g. for two FM-1s on one cable), or SEL (every channel plays the selected track);
   the keys send on the track's channel; pitch bend, sustain, panic; clock from internal, USB or TRS. MIDI CCs set
   track parameters: 5 GLIDE, 7 LEVEL, 10 PAN, 71 resonance, 72 / 73 / 75 release / attack / decay, 74 brightness,
-  91 / 93 / 94 the reverb, chorus and delay sends. **MIDI LEARN** (GLO + D4) sets up to 16 more CCs of your
+  76 master filter, 77 master resonance, 91 / 93 / 94 the reverb, chorus and delay sends. **MIDI LEARN** (GLO + D4) sets up to 16 more CCs of your
   controller to any knob's parameter of any track, on the device; **Program Change** loads a track's sound by its
   number in PRESETS
 - **Web:** editor for every parameter (with a 6-operator FM patch editor that also sends a whole 32-voice bank),
   step grid, mixer, preset library, sample upload and recording with trim, the MENU settings; full backup and restore
   (everything but the FM6 voice bank: keep its .syx file);
   return to the official firmware; Felucca itself running in the browser
+
+## New in 1.8.9
+
+- **Master output filter and resonance:** a new **MASTER** page in the FX family gives the final output a combo low-pass / high-pass filter (`K1`, bipolar: negative sweeps a low-pass down, positive sweeps a high-pass up, 0 is bypass) and resonance (`K2`, 0–127). The filter runs after the master chain and FX layer, before the scope, USB audio and DAC; 0 filter + 0 resonance remains bit-identical. Base values are saved in projects and kept across sound loads (they are global, not part of a per-track sound).
+- **LFO and macro destinations:** both master controls are appended to the track LFO destination list (`M.FLT`, `M.RES`) and to the knob-macro destination list (`MACRO 1`–`MACRO 4` destinations `M.FLT`, `M.RES`, track ignored). Every matching LFO/macro contribution adds and clamps; a macro's filter knob sweeps from low-pass through bypass at centre to high-pass, and resonance adds on top of its base.
+- **Android XY pad targets:** Loom Groovebox's MIDI XY Pad now has selectable X/Y targets: **Engine Cutoff (CC 74)**, **Engine Resonance (CC 71)**, **Master Filter (CC 76)**, **Master Resonance (CC 77)**, and the MIDI-learn contract **CC 20/21**. The standard FM-1 MIDI CC map adds **CC 76** (master filter) and **CC 77** (master resonance); a learned CC can also target them from any track.
+- **Tempo-linked oscilloscope:** the mountain-range scope now advances its history one frame per **1/16 note** at the current tempo (global BPM, or the measured external MIDI clock when `G_CLOCK` is USB/TRS). Receding motion and fade are interpolated between frames, so the trail moves and fades faster at faster tempi and slower at slower tempi.
+- **Compatibility:** 1.8.8 and older projects and user presets load with the two new common parameters defaulted to `0` (bypass); older saved values and engine IDs map by count. `P_COUNT` is 121 and `P_E0` is 113.
 
 ## New in 1.8.8
 

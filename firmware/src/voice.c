@@ -140,9 +140,13 @@ static inline int32_t lfo_amp_gain(int32_t lfo, int32_t a, int32_t unipolar)
 }
 
 /* per-block LFO destinations on a target track: applied before its voices render and restored after its
- * mix (fx.c mix_part, after mod_begin / before mod_end so the matrix and LFO offsets add) */
+ * mix (fx.c mix_part, after mod_begin / before mod_end so the matrix and LFO offsets add).
+ * The master filter/resonance destinations are global: every track's slots add to master_lfo_off[] for the
+ * block (fx.c mix_block clears it before the parts, master_filter_block applies it after them). */
 #define LFO_BLK_MAX 4u
 static struct { uint8_t n, kid[LFO_BLK_MAX]; int16_t keep[LFO_BLK_MAX]; } lfob;
+static int32_t master_lfo_off[2];       /* 0: master filter (P_MFILT range), 1: master resonance (P_MRES) */
+static void master_lfo_reset(void) { master_lfo_off[0] = master_lfo_off[1] = 0; }
 static __attribute__((noinline)) void lfo_block_begin(track_t *t)
 {
     int32_t off[LFO_BLK_MAX] = {0, 0, 0, 0};
@@ -150,11 +154,17 @@ static __attribute__((noinline)) void lfo_block_begin(track_t *t)
     uint32_t k, j, n = 0;
     for (k = 0; k < 4u; k++) {
         int32_t a = t->p[LD_AMT_ID[k]];
-        uint32_t id;
+        uint32_t id, d;
         const param_desc_t *pd;
         if (!a)
             continue;
-        id = lfo_dest_param(t, (uint32_t)t->p[LD_DST_ID[k]]);
+        d = (uint32_t)t->p[LD_DST_ID[k]];
+        if (d == LD_MFILT || d == LD_MRES) {           /* master output: accumulate globally (all tracks) */
+            const param_desc_t *pd = &TP[d == LD_MFILT ? P_MFILT : P_MRES];
+            master_lfo_off[d == LD_MFILT ? 0 : 1] += (((lfo * a) >> 6) * (pd->max - pd->min)) >> 15;
+            continue;
+        }
+        id = lfo_dest_param(t, d);
         if (id >= P_COUNT)
             continue;
         pd = track_desc(t, id);

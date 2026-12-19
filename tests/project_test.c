@@ -135,7 +135,7 @@ static int track_ok(const proj_trk_t *n, const proj_trk_v2_t *o, uint32_t t, int
     for (k = 0; k <= P_DETUNE; k++)
         ok &= n->p[k] == (drum && k == P_LEVEL ? lvl : drum && k == P_REV ? rev :
                           k == P_LD_AMP ? ld_amp_legacy(oldv(t, k)) : oldv(t, k));
-    for (k = P_LD1DST; k <= P_LFOTRK; k++)
+    for (k = P_LD1DST; k <= P_MRES; k++)
         ok &= n->p[k] == TP[k].def;
     ok &= n->p[P_SLCR] == 0 && n->p[P_SLPAT] == TP[P_SLPAT].def && n->p[P_SLRATE] == TP[P_SLRATE].def &&
           n->p[P_SLDEPTH] == TP[P_SLDEPTH].def;
@@ -177,6 +177,68 @@ static int track_v3_ok(const proj_trk_t *n, const proj_trk_v3_t *o, uint32_t t)
     return ok;
 }
 
+
+/* A 1.8.8 FUN10 project (5 tracks, P_COUNT 119, P_E0 111) built from today's q: the two master parameters
+ * (P_MFILT / P_MRES) did not exist; old common ids 0..110 are today's, old engine ids 111..118 today's P_E0..P_E7.
+ * The drum track stored PROJ_DRUM_PARAMS (current sequence, its old P_E0..P_E7 at the engine slots) + PROJ_DRUM_LFO. */
+static uint32_t old_pack_v188(uint8_t *b, const project_t *q)
+{
+    const uint32_t old_np = 119u, old_pe0 = 111u, size = PROJ_STORE_SIZE;
+    uint32_t pos = 68u, t, i, sum;
+    memset(b, 0, size);
+    uint32_t magic = PROJ_MAGIC;
+    memcpy(b, &magic, 4); memcpy(b + 4, &size, 4);
+    memcpy(b + 8, q->g, sizeof q->g);
+    b[62] = q->sel; b[63] = 5u; b[64] = q->phys; b[66] = (uint8_t)old_np;
+    for (t = 0; t < NPART; t++) {
+        for (i = 0; i < old_np; i++) {
+            int16_t v = i < old_pe0 ? q->t[t].p[i] : q->t[t].p[P_E0 + (i - old_pe0)];
+            b[pos++] = (uint8_t)(clamp(v, -64, 127) + 64);
+        }
+        b[pos++] = q->t[t].engine; b[pos++] = q->t[t].preset;
+        for (i = 0; i < NSTEP; i++) {
+            const step_t *st = &q->t[t].step[i];
+            uint32_t r = step_ratchet(st) - 1u, nd = (uint32_t)step_nudge(st) & 15u;
+            for (uint32_t j = 0; j < 4u; j++) b[pos++] = (uint8_t)(st->note[j] | (nd >> j & 1u) << 7);
+            b[pos++] = (uint8_t)(st->n | st->time << 3 | (st->flags & 3u) << 5);
+            b[pos++] = (uint8_t)(st->vel | (r & 1u) << 7);
+            b[pos++] = (uint8_t)(st->probability | (r >> 1) << 7);
+        }
+    }
+    t = 4;
+    for (i = 0; i < sizeof(PROJ_DRUM_PARAMS); i++)
+        b[pos++] = (uint8_t)(clamp(q->t[t].p[PROJ_DRUM_PARAMS[i]], -64, 127) + 64);
+    for (i = 0; i < sizeof(PROJ_DRUM_LFO); i++)
+        b[pos++] = (uint8_t)(clamp(q->t[t].p[PROJ_DRUM_LFO[i]], -64, 127) + 64);
+    b[pos++] = q->t[t].engine; b[pos++] = q->t[t].preset;
+    for (i = 0; i < NSTEP; i++) {
+        const step_t *st = &q->t[t].step[i];
+        uint32_t r = step_ratchet(st) - 1u;
+        b[pos++] = st->hit; b[pos++] = st->acc & st->hit;
+        b[pos++] = (uint8_t)(st->vel | (r & 1u) << 7);
+        b[pos++] = (uint8_t)(st->probability | (r >> 1) << 7);
+    }
+    memcpy(b + pos, &q->chain, sizeof q->chain); pos += sizeof q->chain;
+    {
+        motion_store_t m = q->motion;
+        for (i = 0; i < m.count; i++) {
+            uint32_t id = MOTION_ID(&m.event[i]);
+            if (id >= P_E0) id -= 2u;
+            m.event[i].param = (uint8_t)((m.event[i].param & MOTION_LOCK) | id);
+        }
+        memcpy(b + pos, &m, sizeof m); pos += sizeof m;
+    }
+    b[pos++] = (uint8_t)clamp(q->sc[0], 0, 127);
+    b[pos++] = (uint8_t)clamp(q->sc[1], 0, 127);
+    b[pos++] = (uint8_t)clamp(q->sc[2], 0, 127);
+    b[pos++] = (uint8_t)clamp(q->sc[3], 0, 3);
+    memcpy(b + PROJ_FM6_OFF, q->fm6, sizeof q->fm6);
+    memset(b + PROJ_NAME_OFF, 0, PROJ_NAME_LEN);
+    memcpy(b + PROJ_NAME_OFF, q->name, str_len(q->name) < PROJ_NAME_LEN ? str_len(q->name) : PROJ_NAME_LEN);
+    sum = proj_hash(b, size - 4u); memcpy(b + size - 4u, &sum, 4);
+    return size;
+}
+
 int main(void)
 {
     static project_v4_t v4;
@@ -199,8 +261,9 @@ int main(void)
                  P_LN7 + 1 == P_LSYNC && P_LSYNC + 3 == P_SQNT && P_SQNT + 1 == P_SPRD && P_SPRD + 1 == P_ITYPE &&
                  P_ITYPE + 4 == P_IMIX && P_IMIX + 1 == P_FTYPE && P_FTYPE + 1 == P_ESYNC &&
                  P_ESYNC + 1 == P_CMOOD && P_CMOOD + 1 == P_CCMPX && P_CCMPX + 1 == P_AWEIRD && P_AWEIRD + 1 == P_LD1DST &&
-                 P_LD4DST + 1 == P_LFOTRK && P_LFOTRK + 1 == P_E0 && P_E0 == 111 &&
-                 P_COUNT == PROJ_NP_V3 + 62u && PROJ_NP_V3 == PROJ_NP_V2 + 4u);
+                 P_LD4DST + 1 == P_LFOTRK && P_LFOTRK + 1 == P_MFILT && P_MFILT + 1 == P_MRES &&
+                 P_MRES + 1 == P_E0 && P_E0 == 113 &&
+                 P_COUNT == PROJ_NP_V3 + 64u && PROJ_NP_V3 == PROJ_NP_V2 + 4u);
     bad += check("FUN10 fits one flash object, the retained cache in NOINIT", sizeof(project_store_t) <= 4096u - 256u &&
                  sizeof(project_store_t) == 3840u && 0xC8u + 4u * sizeof(project_store_t) <= 0x3D50u);
 
@@ -722,6 +785,43 @@ int main(void)
         bad += check("FUN4 with a SAMPLE PERC track: DRUM's kit, the same", ok);
 #undef PERC_OK
     }
+
+    {   /* 1.8.8 FUN10 (P_COUNT 119, P_E0 111): engine ids move up by two around the new master parameters,
+         * their motion moves too, the signed AMP amount stays as it was, and the new master defaults to 0 */
+        project_t a, c;
+        static uint8_t v188[3840];
+        uint32_t i;
+        memset(&a, 0, sizeof a);
+        a.magic = PROJ_MAGIC; a.size = sizeof a; a.parts = 5u; a.phys = PROJ_PHYS;
+        chain_defaults(&a.chain);
+        for (i = 0; i < P_COUNT; i++) {
+            a.t[0].p[i] = param_desc_of(0, i)->def;
+            a.t[4].p[i] = param_desc_of(ENGI_DRUM, i)->def;
+        }
+        a.t[0].engine = 0u; a.t[0].preset = 0u;
+        a.t[0].p[P_LD_AMP] = -21;                 /* already signed in 1.8.8 */
+        a.t[0].p[P_E0 + 2] = 42;
+        a.t[0].p[P_MFILT] = 17;                   /* new: must not come back from an old store */
+        a.t[0].p[P_MRES] = 55;
+        a.t[4].engine = ENGI_DRUM; a.t[4].preset = 0u;
+        a.t[4].p[P_LFOTRK] = 3; a.t[4].p[P_LD1DST] = LD_AMP; a.t[4].p[P_LD_PIT] = -24;
+        a.motion.count = 2; a.motion.on = 1;
+        a.motion.event[0] = (motion_event_t){0u << 6 | 2u, P_E0 + 1, 33};
+        a.motion.event[1] = (motion_event_t){0u << 6 | 4u, P_REV, 55};
+        memcpy(a.name, "V188 SONG", 10);
+        a.sum = proj_sum(&a);
+        bad += check("1.8.8 layout pack helper", old_pack_v188(v188, &a) == 3840u);
+        ok = proj_import(&c, v188, sizeof v188);
+        bad += check("1.8.8 FUN10 (np 119): loads, old engine values move to P_E0.., new master params default 0",
+                     ok && proj_ok(&c) && c.t[0].p[P_E0 + 2] == 42 && c.t[0].p[P_MFILT] == 0 &&
+                     c.t[0].p[P_MRES] == 0 && c.t[0].p[P_LD_AMP] == -21 &&
+                     c.t[4].p[P_LFOTRK] == 3 && c.t[4].p[P_LD1DST] == LD_AMP && c.t[4].p[P_LD_PIT] == -24);
+        bad += check("  1.8.8 motion on E1 still names E1 (P_E0 + 1); REV stays",
+                     c.motion.count == 2u && c.motion.event[0].param == P_E0 + 1 &&
+                     c.motion.event[0].value == 33 && c.motion.event[1].param == P_REV);
+        (void)i;
+    }
+
     printf("%s\n", bad ? "PROJECT FORMAT TEST FAILED" : "project format test passed");
     return bad != 0;
 }

@@ -1181,7 +1181,7 @@ static void draw_columns(void)
         draw_column(1, "TRK", macro_trk_name(dst->trk), "", VAL(1u), (int32_t)dst->trk * 1000 / 4, trk_icon(dst->trk < 4 ? dst->trk : 0, 0));
 
         /* Card 2: DEST */
-        draw_column(2, "DEST", macro_dest_name(dst->trk, dst->dest), "", dst->dest ? VAL(2u) : T_DIM, (int32_t)dst->dest * 1000 / 14, macro_dest_icon(dst->trk, dst->dest));
+        draw_column(2, "DEST", macro_dest_name(dst->trk, dst->dest), "", dst->dest ? VAL(2u) : T_DIM, (int32_t)dst->dest * 1000 / (MACRO_DEST_N - 1u), macro_dest_icon(dst->trk, dst->dest));
 
         /* Card 3: AMT */
         int32_t pct = (int32_t)dst->amt * 100 / 63;

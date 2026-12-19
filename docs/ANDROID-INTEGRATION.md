@@ -43,8 +43,12 @@ controllers (and, with stock firmware, FM-1 notes). It does not carry audio.
 ## Feature 1 — phone XY pad → FM-1 parameters
 
 - The phone shows a 2D pad; touch sends **two MIDI CCs** (X and Y) over USB MIDI.
-- The FM-1's existing **MIDI-learn** maps any CC to any parameter, so X/Y are just two
-  learned CCs → two parameters (e.g. cutoff + resonance, or two macro targets).
+- The Loom Android pad has **selectable X/Y targets**: the FM-1 fixed map's engine cutoff
+  (CC 74) / resonance (CC 71), the **master output filter** (CC 76) / **master resonance**
+  (CC 77), and the MIDI-learn contract CC 20 / 21.
+- The FM-1's existing **MIDI-learn** maps any CC to any parameter, so X/Y can also be two
+  learned CCs → two parameters (e.g. cutoff + resonance, master filter/resonance, or two
+  macro targets). CC 76 / 77 work on any track/channel and update the global master.
 - Optional polish: the FM-1 echoes parameter values back via the existing SysEx editor
   protocol so the phone can show the current value and detents.
 
@@ -162,10 +166,18 @@ use the MENU setting for hardware testing.
 ### XY pad behaviour (feature 1)
 
 - Phone sends CC 20 (X) and CC 21 (Y) continuously while a finger is down; release snaps
-  back to 64 (centre) for both.
-- The FM-1 maps them with the existing MIDI-learn (CC 20 → parameter, CC 21 → parameter),
-  so feature 1 needs **no new FM-1 code**. A later nicety: a dedicated "XY" parameter pair
-  (like the momentary macro) instead of MIDI-learn.
+  back to 64 (centre) for both. The selectable target pickers can instead send CC 74/71
+  (engine cutoff/resonance), CC 76/77 (master filter/resonance), or any pair via the two
+  axis pickers.
+- The FM-1 maps CC 20 / 21 with the existing MIDI-learn (CC 20 → parameter, CC 21 →
+  parameter); CC 76 / 77 are in the standard FM-1 CC map and need no mapping.
+
+| Fixed FM-1 CC | Target |
+|---|---|
+| 74 | current engine cutoff / brightness (per track channel) |
+| 71 | current engine resonance (per track channel) |
+| 76 | master output filter: 64 = bypass, 0 = low-pass down, 127 = high-pass up (global) |
+| 77 | master resonance 0–127 (global) |
 
 ## Test rig (browser emulator)
 

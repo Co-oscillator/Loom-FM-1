@@ -84,13 +84,14 @@ enum {                          /* per-track parameters */
     P_AWEIRD,                                  /* Loom Arp Weirdness (0..127) */
     P_LD1DST, P_LD2DST, P_LD3DST, P_LD4DST,    /* 1.8.8: LFO DEST slots 1..4: configurable destination, amount P_LD_* */
     P_LFOTRK,                                  /* 1.8.8: LFO routing target (0 SELF, 1 T1 .. 4 T4, 5 DRM) */
+    P_MFILT, P_MRES,                           /* 1.8.8.x: master output filter (LP/HP, 0 bypass) and resonance; global, mirrored in every track */
     P_E0, P_E1, P_E2, P_E3, P_E4, P_E5, P_E6, P_E7,
     P_COUNT
 };
 
 /* LFO DEST destinations (append-only: stored in P_LD1DST .. P_LD4DST) */
 enum { LD_OFF, LD_PITCH, LD_CUT, LD_SHP, LD_AMP, LD_PAN, LD_DUCK, LD_CHO, LD_DLY, LD_REV, LD_RATE,
-       LD_E1, LD_E2, LD_E3, LD_E4, LD_E5, LD_E6, LD_E7, LD_E8, LD_N };
+       LD_E1, LD_E2, LD_E3, LD_E4, LD_E5, LD_E6, LD_E7, LD_E8, LD_MFILT, LD_MRES, LD_N };
 
 /* Aliases for Loom Progression parameters to preserve flash sector packing limit (P_COUNT <= 114) */
 #define P_PRATE P_ED_FX
@@ -413,7 +414,7 @@ typedef struct track {
     int32_t dist_hp, dist_lp1, dist_lp2;   /* DIST insert state (fx.c) */
     uint8_t tail;                /* blocks to mix after the last voice (the DIST / INSERT tail) */
     uint8_t ins_run;             /* the INSERT still sounds (fx.c track_insert: its wet share above 0) */
-    uint8_t rsv_sz[1];           /* (sizeof(track_t) a multiple of 16: below) */
+    uint8_t rsv_sz[13];          /* (sizeof(track_t) a multiple of 16: below) */
     int16_t armp, aholdp;        /* P_AMODE / P_AHOLD as last seen by the ISR */
     /* engine switch (voice.c engine_block): the old engine's voices fade out, then it switches */
     uint8_t xf_on, xf;           /* fading; blocks of the fade still to render */

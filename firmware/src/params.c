@@ -85,7 +85,7 @@ static const char *const N_MDST[] = {"OFF", "PITCH", "CUT", "SHP", "AMP", "PAN",
 /* 1.8.8 configurable LFO destinations (P_LD1DST .. P_LD4DST): the fixed smooth ones plus track parameters
  * (PAN, sends, LFO RATE and the engine's E1..E8; on DRUM E1..E8 are its lane levels) */
 static const char *const N_LFDST[] = {"OFF", "PITCH", "CUT", "SHP", "AMP", "PAN", "DUCK", "CHO", "DLY", "REV", "RATE",
-                                      "E1", "E2", "E3", "E4", "E5", "E6", "E7", "E8"};
+                                      "E1", "E2", "E3", "E4", "E5", "E6", "E7", "E8", "M.FLT", "M.RES"};
 _Static_assert(NELEM(N_LFDST) == LD_N, "N_LFDST == LD_N");
 static const char *const N_LFOTRK[] = {"SELF", "T1", "T2", "T3", "T4", "DRM"};   /* P_LFOTRK: route this LFO */
 static const char *const N_ENGNAME[] = {"ANALOG", FELUCCA_FM4 ? "DIGITAL" : "-", "PHASE", "LOFI", "SAMPLE", "VOICE", "SCRUB", "WHEEL", "GRAIN", "PHYS",
@@ -206,6 +206,8 @@ static const param_desc_t TP[P_COUNT] = {
     [P_LD3DST] = PE("DEST3", N_LFDST, LD_SHP),
     [P_LD4DST] = PE("DEST4", N_LFDST, LD_AMP),
     [P_LFOTRK] = PE("TRACK", N_LFOTRK, 0),
+    [P_MFILT] = PD("M.FLT", F_BIPCT, -64, 63, 0),
+    [P_MRES] = PD("M.RES", F_PCT, 0, 127, 0),
 };
 
 /* the INSERT's A B C as its TYPE means them (TP's ranges and defaults): the drives DRIVE TONE LEVEL, CRUSH BITS RATE
@@ -304,11 +306,41 @@ static const param_desc_t *track_desc(const track_t *t, uint32_t id)
             const param_desc_t *pd = track_desc(t, (uint32_t)(t - trk) == 4u ? P_LN0 + k : P_E0 + k);
             names[LD_E1 + k] = pd && pd->label && pd->label[0] && pd->label[0] != '-' ? pd->label : N_LFDST[LD_E1 + k];
         }
+        for (k = LD_E1 + 8u; k < LD_N; k++)
+            names[k] = N_LFDST[k];
         d = TP[id];
         d.names = names;
         return &d;
     }
     return &TP[id];
+}
+
+/* 1.8.8.x: the two master controls are global, but stored in each track's common parameter block so the
+ * project, user preset and editor formats map them by P_COUNT (like every common parameter). Keep every track's
+ * copy equal: the audio ISR reads track 1's (trk[0]), and a UI, editor or MIDI-CC write to any track reaches all. */
+static inline void master_sync_from(uint32_t id, int16_t v)
+{
+    if (id != P_MFILT && id != P_MRES)
+        return;
+    for (uint32_t k = 0; k < NTRK; k++)
+        trk[k].p[id] = v;
+}
+static inline void master_sync_all(void)
+{
+    for (uint32_t k = 1; k < NTRK; k++) {
+        trk[k].p[P_MFILT] = trk[0].p[P_MFILT];
+        trk[k].p[P_MRES] = trk[0].p[P_MRES];
+    }
+}
+/* a generic write that went through a p[] pointer (UI knob, momentary, etc.): keep the master mirrors equal */
+static inline void param_written(int16_t *vp)
+{
+    if (!vp)
+        return;
+    for (uint32_t k = 0; k < NTRK; k++) {
+        if (vp == &trk[k].p[P_MFILT]) { master_sync_from(P_MFILT, *vp); return; }
+        if (vp == &trk[k].p[P_MRES]) { master_sync_from(P_MRES, *vp); return; }
+    }
 }
 
 /* the descriptor of parameter id for engine e without the engine's desc hook (the device display
@@ -618,6 +650,7 @@ static const page_t PAGES[] = {
     {"MIXER", FAM_TRK, SC_TRK, GR_TRK, {0, 1, 2, 3}},
     {"MACROS", FAM_TRK, SC_GLOBAL, GR_MACRO, {0, 1, 2, 3}},
     {"SONG", FAM_TRK, SC_GLOBAL, GR_SONG, {0xFF, 0xFF, 0xFF, 0xFF}},   /* 1.8: a HOME view (GLOBAL stays one page) */
+    {"MASTER", FAM_FX, SC_TRACK, GR_NONE, {P_MFILT, P_MRES, 0xFF, 0xFF}},   /* master output filter + resonance (fx.c) */
 };
 static const char *const N_SCSRC[] = {"KICK", "K+SN", "K+TM", "ALL"};
 static const param_desc_t SC_DESC[4] = {

@@ -105,6 +105,7 @@ static int mom_turn(uint32_t k, int32_t s)
             ui_message("MOMENTARY  [OCT+] KEEP");
     }
     *vp = (int16_t)param_turn(d, *vp, accel(EN_K1 + k, s, d->fmt == F_ENUM ? 0 : d->max - d->min));
+    param_written(vp);
     return 1;
 }
 
@@ -1379,7 +1380,7 @@ static void edit_param(uint32_t slot, int32_t steps)
             return;
         }
         if (slot == 2u) {
-            dst->dest = (uint8_t)clamp((int32_t)dst->dest + steps, 0, 14);
+            dst->dest = (uint8_t)clamp((int32_t)dst->dest + steps, 0, MACRO_DEST_N - 1u);
             macro_sync_to_tracks();
             return;
         }
@@ -1406,6 +1407,7 @@ static void edit_param(uint32_t slot, int32_t steps)
         return;
     v = param_turn(d, *vp, accel(EN_K1 + slot, steps, d->fmt == F_ENUM ? 0 : d->max - d->min));
     *vp = (int16_t)v;
+    param_written(vp);
     if (!page_over && pg->graph == GR_SCALE && slot == 1u && v > 0 && TSEL->p[P_QUANT] == QN_OFF) {
         TSEL->p[P_QUANT] = QN_SNAP;
     }

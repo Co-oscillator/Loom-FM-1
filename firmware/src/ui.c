@@ -835,6 +835,7 @@ static void mom_restore(void)                     /* LFO let go: every value bac
     while (mom.n) {
         mom.n--;
         *mom.vp[mom.n] = mom.v[mom.n];
+        param_written(mom.vp[mom.n]);
     }
 }
 static void mom_back(const track_t *t)            /* a sound load into t (0: a project): its values back first */
@@ -843,6 +844,7 @@ static void mom_back(const track_t *t)            /* a sound load into t (0: a p
     for (i = 0; i < mom.n; i++)
         if (!t || (mom.vp[i] >= t->p && mom.vp[i] < t->p + P_COUNT) || (mom.vp[i] >= song.g && mom.vp[i] < song.g + G_COUNT)) {
             *mom.vp[i] = mom.v[i];                /* (a global: back too, before the load's undo copy) */
+            param_written(mom.vp[i]);
         } else {
             mom.vp[k] = mom.vp[i];
             mom.v[k++] = mom.v[i];
@@ -1144,7 +1146,8 @@ static void pat_load_ui(track_t *t, uint32_t n)
 static int param_kept(uint32_t i)
 {
     return i == P_LEVEL || i == P_PAN || i == P_MUTE || (i >= P_AMODE && i <= P_SGATE) ||
-           (i >= P_SLCR && i <= P_SLDEPTH) || i == P_CHRD || i == P_VOIC || i == P_SQNT;
+           (i >= P_SLCR && i <= P_SLDEPTH) || i == P_CHRD || i == P_VOIC || i == P_SQNT ||
+           i == P_MFILT || i == P_MRES;             /* master filter / resonance: global, not the sound's */
 }
 
 /* a retired preset kept as an alias, so stored preset numbers stay valid: SAMPLE 1, once TRANH, is PIANO
