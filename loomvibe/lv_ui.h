@@ -119,7 +119,7 @@ static const char *const LV_HELP[] = {
     "PADS", "chords 1-8, 9-16 strummed; SEQ: steps; MIX: mute/solo; LIVE FX: 4x4 pad mirror; SAMPLER: slices",
     "X/Y PAD", "top X/Y button: default X=master filter, Y=master resonance; LEARN X/Y then turn any knob to reassign; RETURN restores defaults",
     "SAMPLER REC", "SAMPLE track SOUND>SAMPLER: BANK A-H + SLOT 1-8, REC captures IN 1 mic up to 45s, STOP saves, green PLAY auditions",
-    "SCOPE / ENV", "SOUND EDIT live engine-coloured oscilloscope; AMP/FILTER envelope lines use the active track's engine colour",
+    "SCOPE / ENV", "SOUND EDIT live engine-coloured scope, recedes/fades at 1/16 note of BPM; ENV graph lines use engine colour",
     "ARP PAGES", "PATTERN: MODE/ROOT/SCALE/TRANS + mode-linked piano roll; ARP 2: SWING/PROB/WEIRD/QNT; LANES: RATE/OCT/GATE/HOLD; CHORD",
     "LFO TRACK", "LFO 2 K4 TRACK routes this track's LFO to another track's LFO destinations; several LFOs combine on one target",
     "REC STOP PLAY", "transport and live recording",
@@ -3007,7 +3007,8 @@ static void lv_draw_chord_page(void)
     vg_text("K1 CHRD · K2 VOIC · K3 MOOD · K4 CMPX", VX0 + 14, VY1 - 18, VG_SMALL, UMUTED, VG_LEFT);
 }
 
-/* live master oscilloscope: stacked past frames recede/fade into the dark top */
+/* live master oscilloscope: past frames recede/fade at the current BPM (one 1/16-note tick per
+ * history trace), with LV_SCOPE_TICK's fractional phase gliding the traces between ticks */
 static void lv_draw_scope(int x, int y, int w, int h, uint32_t ecol)
 {
     vg_round(x, y, w, h, 7, UTROUGH);
@@ -3021,28 +3022,45 @@ static void lv_draw_scope(int x, int y, int w, int h, uint32_t ecol)
         }
     float scale = peak > 24 ? ((float)(h * 14 / 100)) / (float)peak : 0.0f;
     int n = (int)LV_SCOPE_FRAMES;
-    int dy = (h - 58) / (n - 1);
-    if (dy < 4) dy = 4;
+    float dy = (float)(h - 58) / (float)(n - 1);
+    if (dy < 4.0f) dy = 4.0f;
+    float frac = (float)lv_scope_phase / (float)LV_SCOPE_TICK;
+    if (frac < 0.0f) frac = 0.0f; else if (frac >= 1.0f) frac = 0.9999f;
     for (int age = n - 1; age >= 0; age--) {
-        float fp = (float)(n - age) / (float)n;
-        float alpha = 0.045f + 0.955f * fp * fp;
+        float af = (float)age + frac;
+        if (af >= (float)n) continue;
+        float exit = af > (float)(n - 1) ? ((float)n - af) : 1.0f;
+        float fp = ((float)n - af) / (float)n;
+        float alpha = (0.045f + 0.955f * fp * fp) * exit;
         uint32_t col = vg_mix(UTROUGH, ecol, alpha);
-        int wf = 100 - age * 4;
-        if (wf < 55) wf = 55;
-        int ww = w * wf / 100;
-        if (ww < 20) ww = 20;
+        float wf = 100.0f - af * 4.0f;
+        if (wf < 55.0f) wf = 55.0f;
+        float wwf = (float)w * wf / 100.0f;
+        if (wwf < 20.0f) wwf = 20.0f;
+        int ww = (int)(wwf + 0.5f);
         int xx = x + (w - ww) / 2;
-        int base_y = y + h - 36 - age * dy;
+        int base_y = y + h - 36 - (int)(af * dy + 0.5f);
         float shrink = 0.55f + 0.45f * fp;
+        float lw = 1.0f + 0.8f * (1.0f - af);
+        if (lw < 1.0f) lw = 1.0f;
         int px = 0, py = 0;
         for (int p = 0; p < (int)LV_SCOPE_PTS; p++) {
             int qx = xx + (int)(((uint64_t)p * (uint32_t)(ww - 1)) / (uint32_t)(LV_SCOPE_PTS - 1u));
             int qy = base_y - (int)((float)lv_scope_hist[age][p] * scale * shrink);
-            if (p) vg_line((float)px, (float)py, (float)qx, (float)qy, age == 0 ? 1.8f : 1.0f, col);
+            if (p) vg_line((float)px, (float)py, (float)qx, (float)qy, lw, col);
             px = qx; py = qy;
         }
     }
-    vg_text("SCOPE", x + 7, y + 6, VG_SMALL, vg_mix(UTROUGH, ecol, 0.5f), VG_LEFT);
+    uint32_t lc = vg_mix(UTROUGH, ecol, 0.5f);
+    vg_text("SCOPE", x + 7, y + 6, VG_SMALL, lc, VG_LEFT);
+    {
+        char sb[24]; sb[0] = 0;
+        lv_str_cat(sb, sizeof sb, "1/16 · ");
+        char tb[8]; vg_itoa(lv_clamp((int)song.g[G_BPM], 40, 240), tb);
+        lv_str_cat(sb, sizeof sb, tb);
+        lv_str_cat(sb, sizeof sb, " BPM");
+        vg_text(sb, x + w - 7, y + 6, VG_SMALL, lc, VG_RIGHT);
+    }
 }
 
 /* ARP > PATTERN: mode-linked piano-roll preview — 16 steps across, 25 semitones up, root/scale/transpose visible.

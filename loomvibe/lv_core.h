@@ -975,19 +975,35 @@ static void lv_rec_audio_block(const float *in1, const float *in2, int frames)
 static int16_t lv_scope_ring[LV_SCOPE_RING];
 static volatile uint32_t lv_scope_wr;
 static int16_t lv_scope_hist[LV_SCOPE_FRAMES][LV_SCOPE_PTS];
-static uint32_t lv_scope_last_wr;
+#define LV_SCOPE_TICK 15000u   /* phase units (ms x BPM) of one 1/16 note: 60000 / (4 * BPM) ms */
+static uint32_t lv_scope_phase = LV_SCOPE_TICK;   /* 0..LV_SCOPE_TICK-1; drives smooth recede/fade */
+static uint32_t lv_scope_last_ms;
 
 static void lv_scope_update(void)
 {
+    uint32_t now = fm1_ms;
+    uint32_t dt = now - lv_scope_last_ms;
+    lv_scope_last_ms = now;
+    uint32_t bpm = (uint32_t)clamp((int)song.g[G_BPM], 40, 240);
+    uint64_t ph = (uint64_t)lv_scope_phase + (uint64_t)dt * bpm;
+    uint32_t steps = (uint32_t)(ph / LV_SCOPE_TICK);
+    lv_scope_phase = (uint32_t)(ph % LV_SCOPE_TICK);
+    if (!steps) return;
+    /* History advances one trace per 1/16 note at the current BPM; the fractional phase moves and
+     * fades the old traces smoothly between ticks (lv_draw_scope). */
     uint32_t wr = lv_scope_wr;
-    if (wr == lv_scope_last_wr) return;
     VIBE_ACQUIRE();
-    lv_scope_last_wr = wr;
+    if (steps >= LV_SCOPE_FRAMES) {
+        memset(lv_scope_hist, 0, sizeof lv_scope_hist);
+    } else {
+        for (uint32_t f = LV_SCOPE_FRAMES - 1u; f >= steps; f--)
+            memcpy(lv_scope_hist[f], lv_scope_hist[f - steps], sizeof lv_scope_hist[0]);
+        for (uint32_t f = 0; f < steps; f++)
+            memset(lv_scope_hist[f], 0, sizeof lv_scope_hist[0]);
+    }
     uint32_t avail = wr < LV_SCOPE_RING ? wr : LV_SCOPE_RING;
     uint32_t win = LV_SCOPE_WIN;
     if (win > avail) win = avail;
-    for (uint32_t f = LV_SCOPE_FRAMES - 1u; f > 0u; f--)
-        memcpy(lv_scope_hist[f], lv_scope_hist[f - 1u], sizeof lv_scope_hist[0]);
     if (win < 2u) { memset(lv_scope_hist[0], 0, sizeof lv_scope_hist[0]); return; }
     uint32_t base = wr - win;
     for (uint32_t p = 0; p < LV_SCOPE_PTS; p++) {
