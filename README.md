@@ -1,6 +1,6 @@
 # Loom FM-1
 
-![Loom FM-1 v1.8.9 splash screen](docs/loom-splash.png)
+![Loom FM-1 v1.8.9.1 splash screen](docs/loom-splash.png)
 
 [![License: GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-blue.svg)](LICENSE)
 
@@ -137,6 +137,11 @@ Archived roadmap and future-hardware notes: [`ROADMAP.md`](ROADMAP.md). Current 
   step grid, mixer, preset library, sample upload and recording with trim, the MENU settings; full backup and restore
   (everything but the FM6 voice bank: keep its .syx file);
   return to the official firmware; Felucca itself running in the browser
+
+## New in 1.8.9.1
+
+- **12 BPM minimum tempo:** the BPM range is now **12–240** (was 40–240) on the GLOBAL BPM knob, the SELECT tempo control, tap tempo, the web editor/emulator and project/preset values. At 12 BPM a quarter note is 5 seconds; sequencer, arp, LFO/ENV sync, delay and slicer timing remain sample-accurate.
+- **External MIDI clock at 12 BPM:** measured-tempo detection accepts 1/16-note (6-clock) intervals from 62 to 1250 ms and pulse interpolation intervals up to 260 ms, so USB/TRS external clock follows down to 12 BPM too. Tap tempo now resets after 6 seconds, allowing taps at 12 BPM.
 
 ## New in 1.8.9
 

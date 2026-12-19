@@ -336,6 +336,8 @@ if [ -f build/gen/felucca_tables.h ]; then
     run "1.8.9: MASTER page, mirrored globals, momentary, macro destinations, preset keep, MIDI-learn" "$OUT/master_ui_test"
     $CC -O2 -w -Ibuild/gen -Ifirmware/src -Itests -o "$OUT/scope_tempo_test" tests/scope_tempo_test.c -lm
     run "1.8.9: mountain-range scope recede/fade tied to BPM (and external MIDI clock)" "$OUT/scope_tempo_test"
+    $CC -O2 -w -Ibuild/gen -Ifirmware/src -Itests -o "$OUT/bpm_min_test" tests/bpm_min_test.c -lm
+    run "1.8.9.1: minimum BPM 12 (knob/SELECT clamp, 12 BPM timing, external MIDI clock, tap tempo)" "$OUT/bpm_min_test"
     $CC -O2 -w -Ibuild/gen -Ifirmware/src -o "$OUT/perform_test" tests/perform_test.c -lm
     mkdir -p build/perform_demo build/fx_demo build/throw_demo
     run "FX layer effects: on the 1/16, stereo, too-long REPEAT, SLICER, silent keys, idle bit-identical, clicks, OCT UP / DN, FLANGER, PHASER, the key map, dotted TIME, REV / ECHO THROW, cost, demos" "$OUT/perform_test" build/perform_demo build/fx_demo build/throw_demo

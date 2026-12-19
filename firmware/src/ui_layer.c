@@ -398,7 +398,7 @@ static void edit_load(uint32_t e, int32_t step)
     lys.loaded |= snd_id() != id;
 }
 
-/* GLO TAP: from the third tap the tempo of the taps (the last 4); 2 s without one starts over. INT clock only */
+/* GLO TAP: from the third tap the tempo of the taps (the last 4); 6 s without one starts over (12 BPM). INT clock only */
 static void glo_tap(void)
 {
     uint32_t n = lys.ntap, i;
@@ -406,7 +406,7 @@ static void glo_tap(void)
         ui_message("TAP: CLK IS EXT");
         return;
     }
-    if (n && fm1_ms - lys.tap[n - 1u] > 2000u)
+    if (n && fm1_ms - lys.tap[n - 1u] > 6000u)
         n = 0;
     if (n == 4u) {
         for (i = 0; i < 3u; i++)

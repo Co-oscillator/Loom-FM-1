@@ -576,7 +576,7 @@ EXPORT void web_seq_set_step(uint32_t ti, uint32_t si, uint32_t n,
 
 EXPORT void web_set_bpm(uint32_t bpm)
 {
-    song.g[G_BPM] = (int16_t)clamp((int32_t)bpm, 40, 240);
+    song.g[G_BPM] = (int16_t)clamp((int32_t)bpm, 12, 240);
     ui.force = 1;
 }
 

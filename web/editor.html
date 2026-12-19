@@ -1739,7 +1739,7 @@ function makeMockDevice(opt = {}) {
     ...[1, 2, 3, 4].flatMap((k) => [E("SRC" + k, MSRC, 0), E("DST" + k, MDST, 0), D("AMT" + k, F.BIPCT, -64, 63, 0)]),   /* the matrix */
   ];
   const GP = [
-    D("BPM", F.BPM, 40, 240, 120), D("SWG", F.PCT, 0, 100, 0), E("CLK", ["INT", "USB", "TRS"], 0), D("TUNE", F.INT, -50, 50, 0),
+    D("BPM", F.BPM, 12, 240, 120), D("SWG", F.PCT, 0, 100, 0), E("CLK", ["INT", "USB", "TRS"], 0), D("TUNE", F.INT, -50, 50, 0),
     E("TIME", [...NDIV, "1/8D", "1/16D", "1/4D"], 1), D("FDBK", F.PCT, 0, 120, 60), D("COLR", F.PCT, 0, 127, 70), D("MIX", F.PCT, 0, 127, 90),
     D("SIZE", F.PCT, 0, 127, 90), D("DAMP", F.PCT, 0, 127, 60), D("CRT", F.LFOHZ, 0, 127, 40), D("CDP", F.PCT, 0, 127, 60),
     E("MIDI", ["USB", "TRS"], 0), E("SYNC", NDASH, 0), E("ROUT", ["CH1-4", "SEL", "CH5-8", "CH9-12", "CH13-16"], 0), D("CPU", F.INT, 0, 0, 0),
@@ -3933,7 +3933,7 @@ function parseStandardMidi(buf) {
           trkName = str(p, Math.min(mlen, 32)).replace(/[^\x20-\x7E]/g, "").trim();
         } else if (metaType === 0x51 && mlen === 3 && p + 3 <= end) {
           const us = (u[p] << 16) | (u[p + 1] << 8) | u[p + 2];
-          if (us > 0) bpm = Math.max(40, Math.min(240, Math.round(60000000 / us)));
+          if (us > 0) bpm = Math.max(12, Math.min(240, Math.round(60000000 / us)));
         }
         p += mlen;
       } else if (status === 0xF0 || status === 0xF7) {

@@ -854,7 +854,7 @@ footer small { font-size: 11px; opacity: .8; }
   <div class="wb-card">
     <h2>📖 Loom FM-1 Illustrated Guide &amp; Interactive Reference Manual</h2>
     <div style="text-align:center; margin: 10px 0 16px;">
-      <img src="img/loom_splash.png" alt="Loom FM-1 v1.8.9 splash screen" style="width:min(100%, 340px); height:auto; border-radius:14px;">
+      <img src="img/loom_splash.png" alt="Loom FM-1 v1.8.9.1 splash screen" style="width:min(100%, 340px); height:auto; border-radius:14px;">
     </div>
     <p>Explore the 5-track groovebox architecture, master send effects, per-track insert DSP, and hardware keyboard shortcuts in an illustrated magazine format. Type in the search box below to instantly filter any parameter, button, or engine across the guide.</p>
     <input id="manual-search" class="wb-search" type="search" placeholder="🔍 Search shortcuts, buttons, menus, or parameter names (e.g. Scale, Resample, Save, Duck, Scrub, Slice, Chorus, Delay, Drive)...">
@@ -862,13 +862,14 @@ footer small { font-size: 11px; opacity: .8; }
     <!-- ARTICLE 0: NEW IN 1.8.9 -->
     <div class="mag-card">
       <div class="mag-aside">
-        <img src="img/loom_splash.png" alt="Loom FM-1 v1.8.9 neon patch-cable splash">
-        <div class="mag-caption">Loom FM-1 v1.8.9 · What's New</div>
+        <img src="img/loom_splash.png" alt="Loom FM-1 v1.8.9.1 neon patch-cable splash">
+        <div class="mag-caption">Loom FM-1 v1.8.9.1 · What's New</div>
       </div>
       <div class="mag-content">
-        <h4>✨ New in Loom FM-1 v1.8.9: Master Filter &amp; Resonance, LFO / Macro Destinations, Android XY Targets</h4>
-        <p>1.8.9 adds an analog-style master output filter and resonance, exposes both to the track LFOs and knob macros, and brings them to the Loom Android MIDI XY Pad as selectable targets.</p>
+        <h4>✨ New in Loom FM-1 v1.8.9.1: 12 BPM Minimum Tempo + 1.8.9 Master Filter, Resonance &amp; Tempo-Linked Scope</h4>
+        <p>1.8.9.1 lowers the minimum tempo to 12 BPM, including external MIDI clock and tap tempo. It builds on 1.8.9's analog-style master output filter and resonance, LFO/macro destinations, Android XY pad targets and tempo-linked scope.</p>
         <div class="mag-grid">
+          <div class="mag-pill"><strong>12 BPM minimum tempo:</strong> BPM range is now <strong>12–240</strong> (default 120) on GLOBAL BPM, SELECT, tap tempo, web editor/emulator and saved projects/presets. External USB/TRS MIDI clock follows 12 BPM too (6-clock intervals up to 1250 ms, pulse interpolation up to 260 ms); tap tempo resets after 6 seconds. At 12 BPM a quarter is 5 s.</div>
           <div class="mag-pill"><strong>MASTER page (FX family):</strong> <code>K1 M.FLT</code> is a combo low-pass / high-pass sweep — negative values sweep the low-pass down, positive values sweep the high-pass up, <code>0</code> bypasses (bit-identical). <code>K2 M.RES</code> is output resonance 0–127. The filter runs after the FX layer / master chain, before the scope, USB audio and DAC.</div>
           <div class="mag-pill"><strong>LFO DEST:</strong> the destination list now ends with <code>M.FLT</code> and <code>M.RES</code>; any track's LFO can modulate the shared master filter or resonance, and every contributing LFO sums and clamps.</div>
           <div class="mag-pill"><strong>Knob macros:</strong> <code>MACRO 1</code>–<code>MACRO 4</code> destinations add <code>M.FLT</code> and <code>M.RES</code> (the macro's track selector is ignored). The filter sweeps from LP through bypass at the knob centre to HP; resonance adds on top.</div>
