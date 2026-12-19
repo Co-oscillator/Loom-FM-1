@@ -138,6 +138,24 @@ Archived roadmap and future-hardware notes: [`ROADMAP.md`](ROADMAP.md). Current 
   (everything but the FM6 voice bank: keep its .syx file);
   return to the official firmware; Felucca itself running in the browser
 
+## Audio output and mixers (3.5 mm TRS)
+
+The FM-1's 3.5 mm audio output is an **unbalanced stereo TRS** jack: **Tip = Left, Ring = Right,
+Sleeve = ground**. The pan law is 0 dB at centre (both channels at full level, identical and in phase);
+moving **PAN** left or right attenuates the opposite channel.
+
+- **To a mixer or audio interface:** use a **3.5 mm TRS to dual TS/TRS stereo breakout cable** into two
+  channels (panned left and right), or a stereo/unbalanced input pair. This preserves stereo panning and
+  the left/right image.
+- **Do not use a single TRS-to-TRS cable into a balanced mono line input** (or a mono channel's TRS input).
+  A balanced input subtracts Ring from Tip, so it receives **L − R** instead of the stereo mix. Centered
+  tracks (L = R) cancel and sound muffled or nearly inaudible; moving PAN left or right leaves only the
+  difference, so the volume rises the further PAN is from centre, while the mono channel feeds both monitors
+  equally and the sound never moves left to right. This affects every track and is a cable/input-mode issue,
+  not a firmware fault: use a stereo/unbalanced input or split Left and Right into two channels.
+- **The internal speaker** is mono, so it is unaffected by that stereo-input wiring. USB audio is stereo and
+  also unaffected.
+
 ## New in 1.8.9.1
 
 - **12 BPM minimum tempo:** the BPM range is now **12–240** (was 40–240) on the GLOBAL BPM knob, the SELECT tempo control, tap tempo, the web editor/emulator and project/preset values. At 12 BPM a quarter note is 5 seconds; sequencer, arp, LFO/ENV sync, delay and slicer timing remain sample-accurate.
