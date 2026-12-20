@@ -70,9 +70,11 @@ speakers over USB audio. The FM-1 stops being a synth in this mode.
 
 | FM-1 control | Loom Android action |
 |---|---|
-| SELECT | Previous / next track (CC 30 relative step) |
+| ALGORITHM (ALGO) | Previous / next track (CC 30 relative step) |
+| SELECT | Previous / next knob bank / LFO on the active screen (CC 31 relative step) |
+| PRESETS | Seq screen: previous / next 16-step bank (CC 32 relative step) |
 | MASTER (volume) | Phone master volume (scales the passthrough audio) |
-| KNOB 1..4 | Assignable parameters, bank 0 |
+| KNOB 1..4 | Assignable parameters, bank 0 (Seq / Patch fixed mappings below) |
 | KNOB 1..4 + **SCL** (shift) | Assignable parameters, bank 1 (controls 5–8 of the active box, 8 total) |
 | FX | FX screen |
 | HOME | Play screen |
@@ -82,19 +84,35 @@ speakers over USB audio. The FM-1 stops being a synth in this mode.
 | GLO | Settings screen |
 | ARP | Arpeggiator popup; long-press = arp on/off |
 | PLAY/STOP, REC | Loom transport |
-| Keys / pads | MIDI notes → selected track |
+| Keys / pads | MIDI notes → selected track; control-surface raw key edges drive Seq steps / drum voices |
 
-### Knob banks + highlight
+### Screens, knobs and keys
 
-- The FM-1 sends a fixed, agreed CC map: knobs 1..4 + shifted 5..8 on CC 22–29; the
-  SELECT encoder sends a **relative track step** on CC 30 (64 = no step, 64 + steps
-  otherwise) and the phone selects the previous / next track (wrapping). The bank is
-  chosen with the on-screen FM-1 bank bar (‹ ›) in the Param / FX views.
+- **Param / FX**: K1–K4 (and K1S–K4S with SCL held) drive the 4 (or 8) controls of
+  the highlighted UI box. SELECT (CC 31, 64 = no step) moves to the next / previous
+  box on the active screen (wrapping), matching the on-screen FM-1 bank bar (‹ ›).
+  On Param screens the default banks are voice-first, and on a drum track the
+  highlighted drum-voice bank also follows the selected voice.
+- **Seq (Android Seq tab, loads whenever that tab is active)**: K1 = pattern Length
+  (4–64 steps), K2 = Transpose in semitones (by note, ±24 semitone range matching the
+  engine), K3 = Humanize, K4 = Track Probability. PRESETS (CC 32, 64 = no step)
+  selects which of Loom's four 16-step banks the white FM-1 keys control. On the Seq
+  tab the 16 white keys toggle steps of the selected bank (within the pattern length).
+- **Drum engine active (FM Drum / Analog Drum selected track)**: white keys play the
+  drum voices 1–8 repeated across the 16 white keys (FM Drum's 8 voices twice; Analog
+  Drum's 6 exposed voices on the matching keys); the first 8 black keys select drum
+  voice banks directly (same function as SELECT on Param / the voice selector on Seq),
+  so the knob destination / voice can be changed while finger drumming. In this mode
+  white keys play voices rather than toggling steps, even on the Seq tab.
+- **Patch / LFO (Android Patch tab)**: SELECT steps between LFO 1–6 (the active LFO
+  card is highlighted on screen). K1 = RATE, K2 = DPTH, K3 = SHAPE, K4 = SYNC on/off
+  for the selected LFO.
 - The phone owns the (bank, knob) → (screen section, parameter) mapping because it knows
   its layout; the FM-1 only sends the knob's value.
-- The phone draws a **highlight layer** over the on-screen knobs currently bound to the
-  FM-1, and re-maps them when the bank changes (Osc 1 → Osc 2 → … on the Param screen;
-  compressor → bitcrush → … on the FX screen).
+- The phone draws a **highlight layer** / K1–K4 badges over the on-screen knobs currently
+  bound to the FM-1, and re-maps them when the bank changes (Osc 1 → Osc 2 → … on the
+  Param screen; compressor → bitcrush → … on the FX screen; LFO 1 → LFO 2 → … on the
+  Patch screen).
 
 ## What's new vs. what exists
 
@@ -121,7 +139,7 @@ CCs avoid the FM-1's own fixed map (`5, 7, 10, 71–75, 91, 93, 94`), the MIDI-l
 "never learned" set (`0, 1, 6, 11, 32, 38, 64, 96–101, 120–127`), and the standard mode
 messages.
 
-### Continuous controls — CC 20–31 (standard "undefined" range)
+### Continuous controls — CC 20–32 (standard "undefined" range)
 
 | CC | Direction | Meaning |
 |---|---|---|
@@ -129,8 +147,9 @@ messages.
 | 21 | phone → FM-1 | XY pad **Y** (0–127, 64 = centre) |
 | 22–25 | FM-1 → phone | KNOB 1–4 (bank 0) |
 | 26–29 | FM-1 → phone | KNOB 1–4 (bank 1, SCL held) |
-| 30 | FM-1 → phone | SELECT track step (relative: 64 = no step, value − 64 = steps, wraps in Loom) |
-| 31 | — | spare |
+| 30 | FM-1 → phone | ALGO track step (relative: 64 = no step, value − 64 = steps, wraps in Loom) |
+| 31 | FM-1 → phone | SELECT knob-bank step (relative: 64 = no step, value − 64 = steps, wraps in Loom) |
+| 32 | FM-1 → phone | PRESETS Seq step-bank step (relative: 64 = no step, value − 64 = steps, wraps in Loom) |
 
 ### Buttons / transport — CC 102–112 (standard "undefined" range)
 
@@ -150,10 +169,19 @@ Momentary: value 127 = press, 0 = release.
 | 111 | REC |
 | 112 | SEQ |
 
-### Keys
+### Keys and raw physical-key edges
 
 Notes on the FM-1's keyboard range go through Loom's existing note-to-track routing
-(CH 1–4 → tracks 1–4, etc., per the current MIDI-in channel setting).
+(CH 1–4 → tracks 1–4, etc., per the current MIDI-in channel setting). In control-surface
+mode the FM-1 also emits every physical key edge as **poly key pressure on channel 16**
+(status `0xAF`, note `96 + keyIndex` for the 27 keys F3..G5 = notes 96–122, value `127`
+press / `0` release), before the key's mapped performance notes. Loom's control-surface
+implementation consumes this reserved message before MIDI-learn / aftertouch routing, so
+it can map the 16 white keys (white place 0–15) and 11 black keys (black place 0–10)
+without decoding CHRD/QNT/arp/octave/engine key transformations. While the raw key mapping
+is active (Seq tab or a drum-engine track), Loom suppresses the FM-1's own track-mapped
+note-ons and note-offs from the same surface source (and releases any surface notes held
+across the switch) so the keys act as steps/drum pads rather than double-triggering notes.
 
 ### Mode handshake (SysEx)
 
@@ -191,24 +219,27 @@ The workbench has a **MIDI LINK** panel under the device:
 - **XY MOD pad** — drag to send CCs to the emulated FM-1 (via `web_midi`) and to the MIDI out.
   Defaults: X = CC 74 (cutoff), Y = CC 71 (resonance); set them to 20/21 for the reserved
   contract.
-- **Control surface (FM-1 → app)** — when on, the emulator's buttons emit CC 102–112, SELECT
-  emits CC 30 track steps, K1–K4
-  emit CC 22–25 (SCL held: 26–29), and the keys emit notes F3 (53)..G5 (79), all to the MIDI out.
+- **Control surface (FM-1 → app)** — when on, the emulator's buttons emit CC 102–112, ALGO
+  emits CC 30 track steps, SELECT emits CC 31 bank steps, PRESETS emits CC 32 step-bank
+  steps, K1–K4 emit CC 22–25 (SCL held: 26–29), and the keys emit raw physical-key edges
+  (poly pressure ch. 16 notes 96–122) plus notes F3 (53)..G5 (79), all to the MIDI out.
 
 The **firmware side is implemented** behind `FELUCCA_CTL` (`firmware/src/panel.c`,
 `ui_input.c`, `seq.c`, `voice.c`): with `ctl_surface` set, buttons emit CCs through `midi_out_event`,
-SELECT emits relative track steps on CC 30 (OCT− / OCT+ stay octave buttons and emit no CC), and
-every generated performance note — keys after CHRD/QNT, SCL chord progression/strum and the
-arpeggiator — is sent to MIDI OUT by `seq.c seq_note_on`/`seq_note_off`; the local synth is skipped
-for those notes, so Loom plays exactly what the FM-1 would have played. In **control-surface mode
-the FM-1's internal sequencer is ignored** (recorded steps send no MIDI OUT; Loom Android's
-sequencer is the only sequencer), while in normal mode sequencer steps also go to MIDI OUT
-alongside the local synth. In control-surface mode SCL held is the
+ALGO emits relative track steps on CC 30, SELECT emits relative bank steps on CC 31, PRESETS
+emits relative Seq step-bank steps on CC 32 (OCT− / OCT+ stay octave buttons and emit no CC),
+physical key edges also go out as raw poly-pressure channel-16 events (`seq_raw_key`) before
+their notes, and every generated performance note — keys after CHRD/QNT, SCL chord
+progression/strum and the arpeggiator — is sent to MIDI OUT by `seq.c seq_note_on`/`seq_note_off`;
+the local synth is skipped for those notes, so Loom plays exactly what the FM-1 would have played.
+In **control-surface mode the FM-1's internal sequencer is ignored** (recorded steps send no MIDI
+OUT; Loom Android's sequencer is the only sequencer), while in normal mode sequencer steps also go
+to MIDI OUT alongside the local synth. In control-surface mode SCL held is the
 K1–K4 shift (`CC 26–29`) and does not open the FM-1 SCL layer or change FM-1 scales; a tap still
 opens the SCL page. The FM-1 display switches to a **LOOM CONTROL** screen: the top cards show
 `K1`–`K4` in cyan (matching Loom Android's knob labels) and `K1S`–`K4S` in lavender while SCL is held
 (shift), the middle keeps the current FM-1 page's graph/panel, and the footer keeps the mapping hints
-(`K1`–`K4 = LOOM KNOBS` / `K1S`–`K4S = LOOM SHIFT KNOBS`, `SELECT = LOOM TRACK`). Loom parameter labels are not sent
+(`K1`–`K4 = LOOM KNOBS` / `K1S`–`K4S = LOOM SHIFT KNOBS`, `ALGO=TRACK SEL=BANK PRE=STEPS`). Loom parameter labels are not sent
 over SysEx yet. In normal mode
 the same generated notes also go to MIDI OUT while the local synth plays. Panic / mode changes
 send the matching note-offs. The hardware trigger is the

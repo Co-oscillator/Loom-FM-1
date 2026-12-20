@@ -1,8 +1,9 @@
 /* SPDX-License-Identifier: GPL-3.0-only
  * Copyright (C) 2026 Leo Kuroshita (@kurogedelic), Hügelton Instruments */
-/* Control-surface MIDI OUT (seq.c seq_note_on/off, panel.c): keys, arpeggiator, sequencer and
- * panic note-offs in control-surface mode (local voices silent), sequencer MIDI OUT in normal
- * mode, and SCL held as the knob shift without opening the local SCL layer. */
+/* Control-surface MIDI OUT (seq.c seq_note_on/off, seq_raw_key, panel.c): keys + raw physical-key
+ * edges, arpeggiator, sequencer and panic note-offs in control-surface mode (local voices silent),
+ * sequencer MIDI OUT in normal mode, and SCL held as the knob shift without opening the local SCL
+ * layer. */
 #define UI_TEST_NO_MAIN 1
 #define FELUCCA_CTL 1
 #include "ui_test.c"
@@ -24,6 +25,11 @@ static int off_is(uint32_t p, uint32_t ch, uint32_t note)
     return (p & 0xFFu) == 0x08u && ((p >> 8) & 0xFFu) == (0x80u | ch) &&
            ((p >> 16) & 0xFFu) == note;
 }
+static int raw_is(uint32_t p, uint32_t key, uint32_t down)
+{
+    return (p & 0xFFu) == 0x0Au && ((p >> 8) & 0xFFu) == 0xAFu &&
+           ((p >> 16) & 0xFFu) == (96u + key) && ((p >> 24) & 0xFFu) == (down ? 127u : 0u);
+}
 static void setup(uint32_t ctl)
 {
     ui_power_on();
@@ -42,13 +48,22 @@ static void key_test(void)
     key_down(K);
     frame();                                           /* also runs ui_input (the old raw key path) */
     drain();
-    check("control surface key: one mapped note-on only (no raw duplicate), no local voice",
-          npkts == 1u && on_is(pkts[0], trk_midi_ch(0), expect, 100u) && gates() == 0u);
+    check("control surface key: raw physical-key edge first, then one mapped note-on (no duplicate), no local voice",
+          npkts == 2u && raw_is(pkts[0], K, 1u) && on_is(pkts[1], trk_midi_ch(0), expect, 100u) && gates() == 0u);
     npkts = 0;
     key_up(K);
     frame();
     drain();
-    check("control surface key release: one matching note-off", npkts == 1u && off_is(pkts[0], trk_midi_ch(0), expect));
+    check("control surface key release: matching raw key edge, then one note-off",
+          npkts == 2u && raw_is(pkts[0], K, 0u) && off_is(pkts[1], trk_midi_ch(0), expect));
+    setup(0);
+    key_down(K);
+    frame();
+    drain();
+    check("normal mode key: mapped note-on only, no raw control-surface key edge",
+          npkts >= 1u && on_is(pkts[0], trk_midi_ch(0), expect, 100u) && !raw_is(pkts[0], K, 1u));
+    key_up(K);
+    frame();
 }
 
 static void arp_test(void)
@@ -63,7 +78,9 @@ static void arp_test(void)
     period = div_samples((uint32_t)t->p[P_ARATE]);
     key_down(7);                                       /* C4 */
     drain();
-    check("ARP on: holding a key sends nothing raw to MIDI OUT", npkts == 0u && t->nheld == 1u && gates() == 0u);
+    check("ARP on: holding a key sends only its raw key edge (no performance note yet)",
+          npkts == 1u && raw_is(pkts[0], 7u, 1u) && t->nheld == 1u && gates() == 0u);
+    npkts = 0;
     arp_tick(t, period);
     drain();
     check("ARP on: its generated note goes to MIDI OUT (not the raw key), local synth silent",
@@ -86,7 +103,8 @@ static void arp_test(void)
     key_up(7);
     arp_tick(t, period * 4u);
     drain();
-    check("ARP key release ends the note on MIDI OUT", npkts >= 1u && !t->arp_phys && !t->nheld && gates() == 0u);
+    check("ARP key release sends the raw key-up and ends the note on MIDI OUT",
+          npkts >= 2u && raw_is(pkts[0], 7u, 0u) && !t->arp_phys && !t->nheld && gates() == 0u);
 }
 
 static void seq_test(uint32_t ctl)
@@ -155,6 +173,26 @@ static void scl_shift_test(void)
     check("control surface: releasing SCL after a shift turn leaves the page as it was", ui.page == 0u);
 }
 
+static void encoder_roles_test(void)
+{
+    static const struct { uint32_t role; uint32_t cc; const char *name; } encs[] = {
+        {EN_ALGO, 30u, "ALGO"}, {EN_SELECT, 31u, "SELECT"}, {EN_PRESET, 32u, "PRESETS"}
+    };
+    uint32_t i;
+    setup(1);
+    for (i = 0; i < sizeof encs / sizeof encs[0]; i++) {
+        drain();
+        npkts = 0;
+        turn(encs[i].role, 1);
+        drain();
+        char what[96];
+        snprintf(what, sizeof what, "control surface: %s encoder emits relative CC %u (64 + steps) through ui_input",
+                 encs[i].name, (unsigned)encs[i].cc);
+        check(what, npkts == 1u && (pkts[0] & 0xFFu) == 0x0Bu && ((pkts[0] >> 8) & 0xFFu) == 0xB0u &&
+                    ((pkts[0] >> 16) & 0x7Fu) == encs[i].cc && ((pkts[0] >> 24) & 0x7Fu) == 65u);
+    }
+}
+
 int main(void)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
@@ -163,6 +201,7 @@ int main(void)
     seq_test(1);
     seq_test(0);
     scl_shift_test();
+    encoder_roles_test();
     printf("control-surface MIDI test done\n");
     return 0;
 }

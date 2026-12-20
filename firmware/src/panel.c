@@ -52,8 +52,10 @@ static uint32_t panel_btn_of(uint32_t matrix_id)        /* label of a matrix but
 /* Control-surface mode (docs/ANDROID-INTEGRATION.md): the FM-1 sends notes/CCs to a host and
  * stops playing locally. Off by default; the emulator sets it with web_ctl_surface(), the
  * hardware host will set it with the mode handshake. CC map: KNOB 1..4 = 22..25, SCL held =
- * 26..29; SELECT = 30 (track select, relative: 64 + steps); FX 102, HOME 103, SAVE 104, ENV 105,
- * LFO 106, EDIT 107, GLO 108, ARP 109, PLAY 110, REC 111, SEQ 112; keys = notes 53..79 (F3..G5).
+ * 26..29; ALGO = 30 (track select), SELECT = 31 (knob-bank select), PRESETS = 32 (Seq step-bank
+ * select), all relative: 64 + steps; FX 102, HOME 103, SAVE 104, ENV 105, LFO 106, EDIT 107,
+ * GLO 108, ARP 109, PLAY 110, REC 111, SEQ 112; keys = notes 53..79 (F3..G5) plus raw physical
+ * key edges on poly key pressure channel 16, notes 96..122 (seq.c seq_raw_key).
  * FELUCCA_CTL: felucca.c / felucca_web.c define it; the host tests that include panel.c do not,
  * so the code compiles out there. */
 #if FELUCCA_UAC_OUT
@@ -88,11 +90,13 @@ static void ctl_surface_enc(uint32_t role, int32_t steps)
     uint32_t k;
     if (!ctl_surface || !steps)
         return;
-    if (role == EN_SELECT) {                           /* Loom track select: relative, 64 = no step */
+    if (role == EN_ALGO || role == EN_SELECT || role == EN_PRESET) {
+        /* Loom ALGO = track, SELECT = knob bank, PRESETS = Seq step bank: relative, 64 = no step */
+        uint32_t cc = role == EN_ALGO ? 30u : role == EN_SELECT ? 31u : 32u;
         v = 64 + steps;
         if (v < 0) v = 0;
         if (v > 127) v = 127;
-        ctl_cc(30u, (uint32_t)v);
+        ctl_cc(cc, (uint32_t)v);
         return;
     }
     if (role < EN_K1 || role > EN_K4)

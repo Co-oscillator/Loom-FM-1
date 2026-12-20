@@ -157,7 +157,7 @@ features are tested. Items will be filled in incrementally.
 - [x] `./gradlew :composeApp:testDebugUnitTest :composeApp:compileKotlinDesktop`
 - [x] Emulator → IAC → Loom: banks, button matrix, SEQ, ARP short/long, learn.
 - [ ] Loom XY pad → emulator with control surface off + emulator In = IAC.
-- [ ] Generic MIDI learn with a non-reserved CC; confirm reserved CCs 22–30 / 102–112
+- [ ] Generic MIDI learn with a non-reserved CC; confirm reserved CCs 22–32 / 102–112
       are consumed only while FM-1 UI is visible.
 - [ ] Recheck CPU/memory after an extended playback session.
 
@@ -198,7 +198,7 @@ features are tested. Items will be filled in incrementally.
 ## Accepted decisions / known limitations
 
 - Two MIDI-learn paths remain: standard Loom MIDI Learn and **FM-1 MIDI LEARN**.
-  FM-1 CCs 22–30/102–112 are reserved for the control-surface layer.
+  FM-1 CCs 22–32/102–112 are reserved for the control-surface layer.
 - The 5-band EQ exposes only its addressable knob (MIX); its vertical sliders are not
   currently mapped. Accepted as a minor limitation.
 - SAVE opens the project save dialog (via Settings); it does not bypass Settings.

@@ -1855,12 +1855,12 @@ static void draw_ctl_surface(void)
             cv_text_in(0, CAP_IN(L, COL_H), COL_W, &AF_L, k, kc, T_SURF);
             cv_blit((uint32_t)CARD_X(c), Y_LABEL);
         }
-        /* footer: the active knob mapping and SELECT's role */
+        /* footer: the active knob mapping, then the ALGO / SELECT / PRESETS encoder roles */
         cv_begin(240, H_FOOT, T_BG);
         GFX_HOOK_ALIGN(0, 0, 240, 0, AL_H, "control-surface footer line 1 centered");
         cv_text_in(0, 3, 240, &AF_S, shift ? "K1S-K4S = LOOM SHIFT KNOBS" : "K1-K4 = LOOM KNOBS", kc, T_BG);
         GFX_HOOK_ALIGN(0, 0, 240, 0, AL_H, "control-surface footer line 2 centered");
-        cv_text_in(0, 19, 240, &AF_S, "SELECT = LOOM TRACK", T_MID, T_BG);
+        cv_text_in(0, 19, 240, &AF_S, "ALGO=TRACK SEL=BANK PRE=STEPS", T_MID, T_BG);
         cv_blit(0, Y_FOOT);
     }
     /* middle: the current page's own graph/panel, in the standard card layout */

@@ -2,7 +2,8 @@
  * Host test of the USB sampling recorder (usb.c UAC OUT ring + usb_sample_ctrl.c): slot erase,
  * 44.1 kHz stereo -> 22.05 kHz mono IMA ADPCM, page writes, CRC/header commit, auto-stop,
  * discard/error paths and the 2 KiB ring overrun; plus the panel's control-surface button CC
- * map and SELECT track-step encoder (panel.c FELUCCA_CTL). No hardware: simulated NOR flash. */
+ * map and ALGO/SELECT/PRESETS relative-step encoders (panel.c FELUCCA_CTL). No hardware:
+ * simulated NOR flash. */
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -80,7 +81,7 @@ static uint32_t st_crc32_add(uint32_t c, const void *p, uint32_t n)
 #define FELUCCA_FLASH 1
 #include "../firmware/src/usb_sample_ctrl.c"
 
-/* Control-surface mapping (panel.c FELUCCA_CTL): buttons FX..SEQ, SELECT track step. */
+/* Control-surface mapping (panel.c FELUCCA_CTL): buttons FX..SEQ, ALGO/SELECT/PRESETS steps. */
 enum { NPALETTES = 1 };
 enum { UI_GREY_INDEX = 0 };
 static int32_t fm1_enc_take(uint32_t e) { (void)e; return 0; }
@@ -252,7 +253,7 @@ int main(void)
     usb_rec_close();
     check("slot remains empty after the failed take", !usr_nz[0] && sim_flash[base] == 0xFFu);
 
-    /* control-surface button CCs and the SELECT encoder track-step mapping */
+    /* control-surface button CCs and the ALGO / SELECT / PRESETS encoder-step mappings */
     memset(&usb, 0, sizeof usb);
     usb.config = 1;
     mo_r = mo_w = 0;
@@ -286,15 +287,24 @@ int main(void)
             static const struct { int32_t steps; uint8_t value; } cases[] = {
                 {1, 65}, {-1, 63}, {4, 68}, {-100, 0}, {100, 127}
             };
-            int sel_ok = 1;
-            for (uint32_t k = 0; k < sizeof cases / sizeof cases[0]; k++) {
-                mo_r = mo_w = 0;
-                ctl_surface_enc(EN_SELECT, cases[k].steps);
-                sel_ok &= mo_r != mo_w && midi_out_q[mo_r % MQ] ==
-                          (0x0Bu | 0xB0u << 8 | 30u << 16 | (uint32_t)cases[k].value << 24);
-                mo_r = mo_w;
+            static const struct { uint32_t role; uint32_t cc; const char *name; } encs[] = {
+                {EN_ALGO, 30u, "ALGO"}, {EN_SELECT, 31u, "SELECT"}, {EN_PRESET, 32u, "PRESETS"}
+            };
+            for (uint32_t e = 0; e < sizeof encs / sizeof encs[0]; e++) {
+                int enc_ok = 1;
+                for (uint32_t k = 0; k < sizeof cases / sizeof cases[0]; k++) {
+                    mo_r = mo_w = 0;
+                    ctl_surface_enc(encs[e].role, cases[k].steps);
+                    enc_ok &= mo_r != mo_w && midi_out_q[mo_r % MQ] ==
+                              (0x0Bu | 0xB0u << 8 | encs[e].cc << 16 | (uint32_t)cases[k].value << 24);
+                    mo_r = mo_w;
+                }
+                char what[96];
+                snprintf(what, sizeof what,
+                         "control-surface %s encoder emits relative steps on CC %u (64 + steps)",
+                         encs[e].name, (unsigned)encs[e].cc);
+                check(what, enc_ok);
             }
-            check("control-surface SELECT encoder emits relative track steps on CC 30 (64 + steps)", sel_ok);
         }
     }
     ctl_surface_set(0);

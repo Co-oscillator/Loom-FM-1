@@ -86,6 +86,14 @@ static void seq_note_off(track_t *t, uint32_t note)
     if (!ctl_surface)
         trk_note_off(t, note);
 }
+/* Control surface raw physical-key edge: poly key pressure channel 16, note 96 + key (0..26:
+ * F3..G5), value 127 press / 0 release. Sent before the key's performance notes so Loom can
+ * map the 16 white / 11 black physical keys (Seq steps, drum voices, voice banks) without
+ * decoding the FM-1's own track-mapped notes. */
+static void seq_raw_key(uint32_t k, uint32_t down)
+{
+    midi_out_event(0x0Au | 0xAFu << 8 | ((96u + k) & 0x7Fu) << 16 | (down ? 127u : 0u) << 24);
+}
 /* Sequencer playback notes: in control-surface mode Loom does the sequencing, so the FM-1's
  * recorded pattern is ignored (no MIDI OUT, no local synth note). seq_sent remembers whether
  * the track's sounding step notes were emitted so stop/panic/mode changes release only those. */
@@ -1088,6 +1096,10 @@ static void keyboard_block(void)
         kb_prev = cur;
         return;
     }
+    if (ctl_surface)                              /* physical key edges before the key's mapped notes */
+        for (k = 0; k < 27u; k++)
+            if ((ch >> k) & 1u)
+                seq_raw_key(k, (cur >> k) & 1u);
     lay = (fm1_in.buttons & kb_mask) || kb_lock;  /* (#83: kb_lock, a layer locked open with no button held) */
     fx = (fm1_in.buttons & perf_mask) || (kb_lock & 2u);
     uint32_t scl = (fm1_in.buttons >> panel.btn[B_SCL]) & 1u;

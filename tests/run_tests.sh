@@ -228,7 +228,7 @@ run "update loader: other app -> this build" "$OUT/ldr_test" "$OUT/old.fwsc" bui
 if [ -f build/gen/felucca_tables.h ]; then
     $CC -O2 -w -Ibuild/gen -Ifirmware/src -o "$OUT/hostsim" tests/hostsim.c -lm
     $CC -O2 -w -Ibuild/gen -Ifirmware/src -o "$OUT/usb_sample_test" tests/usb_sample_test.c -lm
-    run "USB audio OUT sampling: slot erase, 44.1k stereo -> 22.05k mono IMA ADPCM, page writes, CRC/header, errors; control-surface button CC map / SELECT track step" \
+    run "USB audio OUT sampling: slot erase, 44.1k stereo -> 22.05k mono IMA ADPCM, page writes, CRC/header, errors; control-surface button CC map / ALGO track step / SELECT bank step / PRESETS step-bank step" \
         "$OUT/usb_sample_test"
     $CC -O2 -w -Ibuild/gen -Ifirmware/src -o "$OUT/usb_out_test" tests/usb_out_test.c -lm
     run "USB audio OUT pass-through: 44.1->44.1176k FIR quality, stereo, master chain, fill control" \
