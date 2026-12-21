@@ -232,6 +232,31 @@ static void seq_scope_test(void)
         check("control surface: Seq page key release emits raw edge then note-off",
               npkts == 2u && raw_is(pkts[0], 7u, 0u) && off_is(pkts[1], trk_midi_ch(0), expect));
     }
+
+    /* 1.8.9.1: on a DRUM track with the local Seq page open, control-surface keys still emit
+     * normal mapped notes (off-Seq Android plays the active track; on-Seq Android ignores notes
+     * and uses the raw edges for steps / subtrack selection). */
+    setup(1);
+    song.sel = 4;
+    open_family(FAM_SEQ);
+    frame();
+    {
+        uint32_t expect = kb_map(&trk[4], 7u);
+        drain();
+        npkts = 0;
+        key_down(7);
+        frame();
+        drain();
+        check("control surface: drum-track Seq page keeps keys as a normal keyboard (raw edge + mapped drum note)",
+              song.grid == 0u && npkts == 2u && raw_is(pkts[0], 7u, 1u) &&
+              on_is(pkts[1], trk_midi_ch(4), expect, 100u));
+        npkts = 0;
+        key_up(7);
+        frame();
+        drain();
+        check("control surface: drum-track Seq page key release emits raw edge + note-off",
+              npkts == 2u && raw_is(pkts[0], 7u, 0u) && off_is(pkts[1], trk_midi_ch(4), expect));
+    }
 }
 
 int main(void)

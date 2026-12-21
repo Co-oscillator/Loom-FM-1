@@ -97,13 +97,19 @@ speakers over USB audio. The FM-1 stops being a synth in this mode.
   (4–64 steps), K2 = Transpose in semitones (by note, ±24 semitone range matching the
   engine), K3 = Humanize, K4 = Track Probability. PRESETS (CC 32, 64 = no step)
   selects which of Loom's four 16-step banks the white FM-1 keys control. On the Seq
-  tab the 16 white keys toggle steps of the selected bank (within the pattern length).
-- **Drum engine active (FM Drum / Analog Drum selected track)**: white keys play the
-  drum voices 1–8 repeated across the 16 white keys (FM Drum's 8 voices twice; Analog
-  Drum's 6 exposed voices on the matching keys); the first 8 black keys select drum
-  voice banks directly (same function as SELECT on Param / the voice selector on Seq),
-  so the knob destination / voice can be changed while finger drumming. In this mode
-  white keys play voices rather than toggling steps, even on the Seq tab.
+  tab the 16 white keys always toggle steps of the selected bank (within the pattern
+  length), even on a drum track; there they toggle steps of the selected drum
+  sub-track, and the first 8 black keys select the drum sub-track / voice bank.
+- **Drum engine active (FM Drum / Analog Drum selected track)**: outside the Seq tab,
+  white keys play the drum voices 1–8 repeated across the 16 white keys (FM Drum's 8
+  voices twice; Analog Drum's 6 exposed voices on the matching keys) and the first 8
+  black keys select drum voice banks directly (same function as SELECT on Param / the
+  voice selector on Seq), so the knob destination / voice can be changed while finger
+  drumming. The FM-1's own mapped notes are suppressed there. On the Seq tab the white
+  keys toggle steps instead (the black keys still select sub-tracks) so keys never play
+  drum voices while step-sequencing.
+- **Other screens**: on melodic tracks the FM-1 keys send their mapped notes to play
+  the active track; raw-key step/drum mapping is inactive.
 - **Patch / LFO (Android Patch tab)**: SELECT steps between LFO 1–6 (the active LFO
   card is highlighted on screen). K1 = RATE, K2 = DPTH, K3 = SHAPE, K4 = SYNC on/off
   for the selected LFO.

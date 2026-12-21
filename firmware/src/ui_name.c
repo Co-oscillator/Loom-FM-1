@@ -61,6 +61,7 @@ static void name_close(void)
  * reads song.grid) */
 static uint32_t keys_mode(void)
 {
+    if (ctl_surface) return name_on() ? 2u : 0u;       /* Loom owns the grid mappings; keep keys a normal keyboard */
     return name_on() ? 2u : arp_pat_on() ? 2u : steps8_on() && drum_track(TSEL) ? 4u : grid_on() ? 1u :
            song_keys_on() ? 3u : 0u;
 }
