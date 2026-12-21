@@ -193,6 +193,47 @@ static void encoder_roles_test(void)
     }
 }
 
+static void seq_scope_test(void)
+{
+    uint32_t i;
+    setup(1);
+    open_family(FAM_SEQ);
+    for (i = 0; i < SCOPE_N; i++)
+        scope_buf[i] = 12000;
+    scope_started = 0;
+    scope_last_w = 0;
+    scope_last_ms = fm1_ms;
+    scope_frac_q16 = 0;
+    scope_w = SCOPE_N;
+    ui.force = 1;
+    frame();
+    check("control surface: FM-1 Seq pages draw the oscilloscope instead of a duplicate sequencer",
+          ctl_scope_page() && scope_started && scope_hist[0][0] != 0);
+    open_family(FAM_ENV);
+    check("control surface: non-Seq pages keep their own page graph", !ctl_scope_page());
+    go_home();
+    check("control surface: HOME keeps the oscilloscope / page view (not the Seq override)", !ctl_scope_page());
+
+    setup(1);
+    open_family(FAM_SEQ);
+    {
+        uint32_t expect = kb_map(&trk[0], 7u);
+        drain();
+        npkts = 0;
+        key_down(7);
+        frame();
+        drain();
+        check("control surface: Seq page keys still emit the raw physical-key edge then mapped note",
+              npkts == 2u && raw_is(pkts[0], 7u, 1u) && on_is(pkts[1], trk_midi_ch(0), expect, 100u) && gates() == 0u);
+        npkts = 0;
+        key_up(7);
+        frame();
+        drain();
+        check("control surface: Seq page key release emits raw edge then note-off",
+              npkts == 2u && raw_is(pkts[0], 7u, 0u) && off_is(pkts[1], trk_midi_ch(0), expect));
+    }
+}
+
 int main(void)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
@@ -202,6 +243,7 @@ int main(void)
     seq_test(0);
     scl_shift_test();
     encoder_roles_test();
+    seq_scope_test();
     printf("control-surface MIDI test done\n");
     return 0;
 }

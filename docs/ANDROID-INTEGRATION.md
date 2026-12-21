@@ -238,8 +238,11 @@ to MIDI OUT alongside the local synth. In control-surface mode SCL held is the
 K1–K4 shift (`CC 26–29`) and does not open the FM-1 SCL layer or change FM-1 scales; a tap still
 opens the SCL page. The FM-1 display switches to a **LOOM CONTROL** screen: the top cards show
 `K1`–`K4` in cyan (matching Loom Android's knob labels) and `K1S`–`K4S` in lavender while SCL is held
-(shift), the middle keeps the current FM-1 page's graph/panel, and the footer keeps the mapping hints
-(`K1`–`K4 = LOOM KNOBS` / `K1S`–`K4S = LOOM SHIFT KNOBS`, `ALGO=TRACK SEL=BANK PRE=STEPS`). Loom parameter labels are not sent
+(shift), the middle keeps the current FM-1 page's graph/panel (Seq pages show the oscilloscope instead,
+since Loom Android owns the sequencer display), and the footer keeps the mapping hints
+(`K1`–`K4 = LOOM KNOBS` / `K1S`–`K4S = LOOM SHIFT KNOBS`, `ALGO=TRACK SEL=BANK PRE=STEPS`). The FM-1's
+physical keys still emit their raw physical-key edges on channel 16 before any mapped note, so they
+keep working as Loom's Seq step toggles / drum-voice selectors while the Seq pages are open. Loom parameter labels are not sent
 over SysEx yet. In normal mode
 the same generated notes also go to MIDI OUT while the local synth plays. Panic / mode changes
 send the matching note-offs. The hardware trigger is the

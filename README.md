@@ -160,6 +160,7 @@ moving **PAN** left or right attenuates the opposite channel.
 
 ## New in 1.8.9.1
 
+- **Control-surface Seq display:** in control-surface mode the FM-1's Seq pages show the oscilloscope instead of a duplicate local sequencer; Loom Android shows the sequencer, while the FM-1 keys still send raw physical-key edges for step toggles / drum-voice selectors.
 - **Oscilloscope loud-signal fix:** the mountain-range scope's auto-scale now keeps fractional precision, so loud material (including incoming USB audio pass-through) stays visible instead of flattening when the peak exceeds the old integer Q8 threshold.
 - **12 BPM minimum tempo:** the BPM range is now **12–240** (was 40–240) on the GLOBAL BPM knob, the SELECT tempo control, tap tempo, the web editor/emulator and project/preset values. At 12 BPM a quarter note is 5 seconds; sequencer, arp, LFO/ENV sync, delay and slicer timing remain sample-accurate.
 - **External MIDI clock at 12 BPM:** measured-tempo detection accepts 1/16-note (6-clock) intervals from 62 to 1250 ms and pulse interpolation intervals up to 260 ms, so USB/TRS external clock follows down to 12 BPM too. Tap tempo now resets after 6 seconds, allowing taps at 12 BPM.

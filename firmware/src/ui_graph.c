@@ -2912,11 +2912,20 @@ static void graph_title(void)
     cv_text_in(0, y, 240, f, ti, T_THEME, T_SURF);
 }
 
+/* Loom control-surface mode: the phone shows the sequencer, so the FM-1's Seq pages draw the
+ * oscilloscope in the panel instead of a duplicate sequencer view. Keys still send their raw
+ * edge and mapped note from seq.c, so Loom's step / drum-voice mappings work as before. */
+static int ctl_scope_page(void)
+{
+    return ctl_surface && !ui.home && cur_page()->fam == FAM_SEQ;
+}
 static uint32_t graph_signature(void)
 {
     const page_t *pg = cur_page();
     const track_t *t = TSEL;
     uint32_t h = 2166136261u, i;
+    if (ctl_scope_page())
+        return (h ^ (uint32_t)t->eng_req * 131u) ^ (ui.frame / 2u);
     if (ui.home) {
         if (ENGINES[t->eng_req % NENGINES] == &ENG_GRAIN) {
             gr_part_t *P = gr_of(t);
@@ -4193,6 +4202,20 @@ static void draw_graph(void)
     }
     if (ui.home && home_tracks()) {                  /* MENU > HOME TRACKS (1.3) */
         draw_home_tracks();
+        return;
+    }
+    if (ctl_scope_page()) {                         /* Loom control surface: Seq pages show the scope */
+        sig = graph_signature();
+        if (!ui.force && sig == ui.graph_sig)
+            return;
+        ui.graph_sig = sig;
+        cv_begin(240, graph_h(), T_BG);
+        cv_rrect(3, 0, 234, graph_h(), 5, T_SURF, T_BG);
+        cv_bg = T_SURF;
+        cv_oy = 0;
+        graph_scope(c);
+        cv_oy = 0;
+        cv_blit(0, graph_y());
         return;
     }
     if ((ENGINES[t->eng_req % NENGINES] == &ENG_GRAIN) || (ENGINES[t->eng_req % NENGINES] == &ENG_SAMPLE)) sample_wave_tick(t);
