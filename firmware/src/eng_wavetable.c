@@ -469,6 +469,8 @@ static const preset_t WT_PRESETS[] = {
     {"CYBERVOX",  {0, 115, -20, 30, 127, 0, 35, 20}, {20, 85, 115, 75}, 0, 0, FX(0, 12, 0, 20)},
     {"SUB BASS",  {0, 10, 10, 5, 127, 0, 65, 0}, {0, 60, 100, 35}, 0, 1, FX(30, 0, 0, 0)},
 };
+#define WT_NPRESETS 8u
+_Static_assert(sizeof(WT_PRESETS) / sizeof(WT_PRESETS[0]) == WT_NPRESETS, "WT presets");
 
 static const engine_t ENG_WAVETABLE = {
     .name = "WAVETABLE",
@@ -484,7 +486,7 @@ static const engine_t ENG_WAVETABLE = {
         [7] = {"GLID", F_TIME, 0, 127, 0, 0, 0},
     },
     .presets = WT_PRESETS,
-    .npresets = (uint8_t)(sizeof(WT_PRESETS) / sizeof(WT_PRESETS[0])),
+    .npresets = (uint8_t)WT_NPRESETS,
     .knob = {P_E1, P_E2, P_ED_FLT, P_E6}, /* POS, WARP, FILTER, DRIVE */
     .poly = 0,                            /* full 8-voice polyphony */
     .sampled = 0,                         /* free-running phase oscillator */

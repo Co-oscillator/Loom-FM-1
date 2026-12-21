@@ -8,8 +8,10 @@
  * row says what is picked and its CC (ml_line). The map: midi_control.c (ML_N entries in favorites.factory[14], kept
  * with the settings, saved as each one changes); one CC sets one parameter, a parameter has one CC: learning one again
  * replaces both. The editor reads and edits it (editor_learn.c). Its state: ui.ml (ui.c) */
-typedef char ml_row_free[NENGINES <= 15 ? 1 : -1];   /* (factory[15]: no engine's favourites; favorites.c) */
-static uint8_t *const ml_tab = favorites.factory[15];
+/* 32 free bytes: row 14 is WAVETABLE's favourites row, but its 8 presets use only byte 0 (bits 0..7),
+ * so bytes 1..31 of row 14 plus byte 0 of row 15 are free (UI settings start at row 15 byte 10). */
+typedef char ml_row_free[NENGINES <= 15 && WT_NPRESETS <= 8 ? 1 : -1];
+static uint8_t *const ml_tab = &favorites.factory[0][0] + 14u * 32u + 1u;   /* last byte: factory[15][0] */
 static volatile uint8_t *const ml_io = ui.ml.io;         /* (midi_control.c ml_arm, ml_heard) */
 
 static uint32_t ml_code(uint32_t id) { return id >= P_E0 ? ML_E0 + id - P_E0 : id + 1u; }

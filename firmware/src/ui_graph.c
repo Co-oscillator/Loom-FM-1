@@ -3828,6 +3828,14 @@ frac_only:
     elapsed = fm1_ms - scope_last_ms;
     scope_frac_q16 = elapsed >= step ? 65535u : (elapsed * 65536u) / step;
 }
+/* Q16 pixels per sample unit for the scope's auto-scale: amp px at the peak sample (0 in silence).
+ * Kept fractional: a plain Q8/px scale rounded to 0 for any peak above amp*256 (~5,376 at HOME's
+ * 122 px height), flattening loud USB pass-through or full-level synth output. */
+static int32_t scope_scale_q16(int32_t h, int32_t peak)
+{
+    int32_t amp = h * 18 / 100;
+    return peak > 24 && amp > 0 ? (amp << 16) / peak : 0;
+}
 static void graph_scope(uint16_t c)
 {
     int32_t peak = 0, h = (int32_t)cv_h, base_pad, dy, scale, age, p;
@@ -3846,7 +3854,7 @@ static void graph_scope(uint16_t c)
     dy = (h - base_pad - 14) / (int32_t)(SCOPE_FRAMES - 1u);
     if (dy < 2)
         dy = 2;
-    scale = peak > 24 ? ((h * 18 / 100) * 256) / peak : 0;
+    scale = scope_scale_q16(h, peak);
     for (age = (int32_t)SCOPE_FRAMES - 1; age >= 0; age--) {
         int32_t age_q16 = (age << 16) + (int32_t)scope_frac_q16;
         int32_t fp = ((span_q16 - age_q16) * 100) / span_q16;   /* 100 newest .. 0 just past oldest */
@@ -3871,7 +3879,7 @@ static void graph_scope(uint16_t c)
         shrink = 55 + 45 * fp / 100;
         for (p = 0; p < (int32_t)SCOPE_PTS; p++) {
             int32_t qx = xx + (int32_t)((p * (ww - 1)) / ((int32_t)SCOPE_PTS - 1));
-            int32_t qy = by - (((int32_t)scope_hist[age][p] * scale >> 8) * shrink / 100);
+            int32_t qy = by - ((((int32_t)scope_hist[age][p] * scale) >> 16) * shrink / 100);
             if (p) {
                 if (age == 0)
                     cv_line_t(px, py, qx, qy, col, 2);

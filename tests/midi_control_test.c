@@ -520,14 +520,19 @@ static int learn_test(void)
     ml_drop(16, NTRK, P_COUNT);
     bad += check("  OCT- keeps CC16 learned on another parameter", ok);
 
-    /* full: ML_N; a CC never learned */
-    for (i = 0; i < ML_N - 1u; i++)
-        ml_learn(40u + i, 2, P_ATK + i);
-    turn(EN_K1, 1);
-    queued(0xB0, 90, 5, 1); frame();
-    ok = msg_is("LEARN FULL") && ml_count() == ML_N && !ml_cc_of(0, P_E4);
-    ok &= ml_learn(64, 0, P_E4) == 2u && ml_learn(1, 0, P_E4) == 2u && ml_learn(123, 0, P_E4) == 2u;
-    bad += check("  16 learned: the 17th says LEARN FULL, nothing replaced; CC1 / 64 / 123 are never learned", ok);
+    /* full: ML_N; a CC never learned. The map lives in factory[14], never touching the settings bytes of row 15. */
+    {
+        uint8_t userrow[32];
+        memcpy(userrow, favorites.factory[15], sizeof userrow);
+        for (i = 0; i < ML_N - 1u; i++)
+            ml_learn(40u + i, 2, P_ATK + i);
+        turn(EN_K1, 1);
+        queued(0xB0, 90, 5, 1); frame();
+        ok = ml_tab == &favorites.factory[0][0] + 14u * 32u + 1u && !memcmp(userrow, favorites.factory[15], sizeof userrow);
+        ok &= msg_is("LEARN FULL") && ml_count() == ML_N && !ml_cc_of(0, P_E4);
+        ok &= ml_learn(64, 0, P_E4) == 2u && ml_learn(1, 0, P_E4) == 2u && ml_learn(123, 0, P_E4) == 2u;
+        bad += check("  16 learned: the 17th says LEARN FULL, nothing replaced; CC1 / 64 / 123 are never learned", ok);
+    }
 
     /* OCT+: done; a CC is no longer taken */
     press(B_OCTUP);
@@ -566,7 +571,7 @@ static int learn_test(void)
     for (i = 0; i < P_COUNT; i++)
         ok &= ml_id(ml_code(i)) == i && (i < P_E0 ? ml_code(i) == i + 1u && ml_code(i) < ML_E0 : ml_code(i) == ML_E0 + i - P_E0);
     ok &= ml_id(0) == P_COUNT && ml_id(P_E0 + 1u) == P_COUNT && ml_id(ML_E0 - 1u) == P_COUNT;   /* (no such parameter) */
-    memset(favorites.factory[14], 0, 32);
+    memset(ml_tab, 0, 32);
     ok &= ml_learn(30, 1, P_IMIX) == 1u && ml_learn(31, 2, P_ESYNC) == 1u && ml_learn(33, 3, P_E0 + 3u) == 1u;
     ok &= ml_get(0) == (30u | 1u << 7 | (P_IMIX + 1u) << 9) && ml_get(1) == (31u | 2u << 7 | (P_ESYNC + 1u) << 9) &&
           ml_get(2) == (33u | 3u << 7 | (ML_E0 + 3u) << 9);
@@ -575,7 +580,7 @@ static int learn_test(void)
     queued(0xB0, 33, 127, 1);
     ok &= trk[1].p[P_IMIX] == 0 && trk[2].p[P_ESYNC] == 1 && trk[3].p[P_E0 + 3u] == param_desc_of(eng_idx(trk[3].eng_req), P_E0 + 3u)->max;
     bad += check("MIDI LEARN codes with 1.5's P_E0 103: common ids + 1 (INSERT MIX, ESYNC), engine ML_E0 + k; all ids round trip", ok);
-    memset(favorites.factory[14], 0, 32);
+    memset(ml_tab, 0, 32);
     return bad;
 }
 /* 1.5.1 (#179): MIDI Program Change. The audio side only notes it (ui.mpc); the main loop loads it, as PRESETS

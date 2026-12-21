@@ -21,7 +21,9 @@
 - **14 Synthesis & Sampling Engines:** Subtractive (`SUBTRACT`), Wavetable (`WAVETBL` with 3D terrain visualizer), 6-Op FM (`FM6`), Physical Tape-Platter Scrubbing (`SCRUB`), Granular (`GRAIN`), Sample Slicer (`SLICE`), Multisample (`SAMPLE`), Physical Modeling (`PHYS`), Phase Distortion (`PHASE`), Formant (`VOICE`), Organ (`WHEEL`), Chiptune (`LOFI`), Noise (`NOISE`), and Drum (`DRUM`).
 - **64-Step Dual-View Sequencer:** Switch between `4x4 STEP` / `4x4 PAT` 4x4 sequencer grid and `8x8 STEP` / `8x8 PAT` 64-step matrix views with humanize, swing, parameter locks, and instant pattern clear.
 - **Chord Progression Generator & Bipolar Arpeggiator:** Generative mood/complexity chord progression engine (`CHRD: PROG`) with real-time voicing display, plus a 10-mode arpeggiator with bipolar `-3` to `+3` octave range and Euclidean gating.
-- **Performance Macros & Sidechain Ducking:** 4 assignable multi-destination performance macro knobs (`HOME > MACROS`) and drum-triggered sidechain compression across synth tracks and master send FX.
+- **Cross-Track LFO Routing & Performance Macros:** Two configurable bipolar modulation destinations per screen (`LFO DEST` / `LFO DEST 2`), `LFO 2 TRACK` cross-track routing with summed incoming sources, a modulation matrix, and 4 assignable multi-destination performance macro knobs (`HOME > MACROS`) plus drum-triggered sidechain ducking.
+- **Master Output Filter & Resonance:** A global combo low-pass / high-pass sweep and resonance on the `MASTER` FX page, after the FX layer and master chain, with `M.FLT` / `M.RES` LFO and macro destinations and standard MIDI CC 76 / 77 control.
+- **Loom Android Integration (USB):** The FM-1 acts as a USB MIDI control surface for Loom Android (knobs, encoders, buttons and physical keys), with USB audio pass-through from the phone to the FM-1 speaker/headphones and USB audio sampling into `USR1–USR3` outside control-surface mode. See [`docs/ANDROID-INTEGRATION.md`](docs/ANDROID-INTEGRATION.md).
 - **Integrated Web Workbench & Live Browser Emulator:** Full browser-based patch/sequence editor — the SEQUENCER tab has an interactive step grid (click or drag to paint steps, enter up to four notes per step on the keys, hit the eight DRUM lanes, and set time / accent / slide / velocity / chance / ratchet / nudge for each step) — and a real-time WebAssembly emulator with `.mid` / `.midi` multi-track import, `.mp3` / `.wav` / `.flac` user sample conversion (`USR1–USR3`), and Loom / Helm / Surge preset import into the librarian (see [`web/LOOM_IMPORT.md`](web/LOOM_IMPORT.md)).
 - **Firmware Package:** [`loom-groovebox.fwsc`](loom-groovebox.fwsc) / [`loom-groovebox.fswc`](loom-groovebox.fswc) (Package Identity: `FM-1_985`, License: [`GPL-3.0-only`](LICENSE), full details in [`LICENSING.md`](LICENSING.md)).
 
@@ -158,6 +160,7 @@ moving **PAN** left or right attenuates the opposite channel.
 
 ## New in 1.8.9.1
 
+- **Oscilloscope loud-signal fix:** the mountain-range scope's auto-scale now keeps fractional precision, so loud material (including incoming USB audio pass-through) stays visible instead of flattening when the peak exceeds the old integer Q8 threshold.
 - **12 BPM minimum tempo:** the BPM range is now **12–240** (was 40–240) on the GLOBAL BPM knob, the SELECT tempo control, tap tempo, the web editor/emulator and project/preset values. At 12 BPM a quarter note is 5 seconds; sequencer, arp, LFO/ENV sync, delay and slicer timing remain sample-accurate.
 - **External MIDI clock at 12 BPM:** measured-tempo detection accepts 1/16-note (6-clock) intervals from 62 to 1250 ms and pulse interpolation intervals up to 260 ms, so USB/TRS external clock follows down to 12 BPM too. Tap tempo now resets after 6 seconds, allowing taps at 12 BPM.
 

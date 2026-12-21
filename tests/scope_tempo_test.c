@@ -78,6 +78,18 @@ static int test_scope_tempo(void)
     scope_update();
     ok = scope_hist[0][0] == 999 && scope_hist[1][0] == 0;
     bad += check("scope holds when scope_w did not advance", ok);
+
+    /* 1.8.9.1: loud material (incoming USB pass-through, full-level synth) must not flatten the scope.
+     * The old Q8 integer scale truncated to 0 above an amplitude of amp*256 (5,376 at HOME's 122 px). */
+    {
+        int32_t s15000 = scope_scale_q16(122, 15000), px15000 = (15000 * s15000) >> 16;
+        int32_t s5377 = scope_scale_q16(122, 5377), s32767 = scope_scale_q16(122, 32767);
+        ok = s15000 > 0 && px15000 >= 18 && px15000 <= 24;
+        ok &= s5377 >= 255 && ((5377 * s5377) >> 16) >= 18 && ((5377 * s5377) >> 16) <= 24;
+        ok &= s32767 > 0 && ((32767 * s32767) >> 16) >= 18;
+        ok &= scope_scale_q16(122, 24) == 0 && scope_scale_q16(122, 25) > 0 && scope_scale_q16(56, 15000) > 0;
+        bad += check("scope scale stays fractional for loud peaks (loud USB/synth audio stays visible, not flat)", ok);
+    }
     return bad;
 }
 

@@ -191,12 +191,42 @@ static void test_fill_control(void)
           uac_out.play_adj <= 0 && uac_out.play_adj >= -32 && out[0] != 0);
 }
 
+static void test_scope_usb(void)
+{
+    int32_t out[2u * CTL];
+    uint32_t b, i;
+    int16_t pk = 0;
+    memset(trk, 0, sizeof trk);
+    memset(&song, 0, sizeof song);
+    memset(&chain, 0, sizeof chain);
+    host_tracks_init();
+    reset_pass();                                       /* control surface, sink 2, MASTER full */
+    scope_mix = 0;
+    scope_w = 0;
+    memset(scope_buf, 0, sizeof scope_buf);
+    g_in_idx = 0;
+    feed_frames(512, 440.0, 440.0, 0.5);                /* prime the UAC OUT ring */
+    for (b = 0; b < 80u; b++) {
+        feed_frames(CTL, 440.0, 440.0, 0.5);
+        memset(out, 0, sizeof out);
+        audio_block(out, CTL);                          /* local synth muted; pass-through mixed into DAC */
+    }
+    for (i = 0; i < SCOPE_N; i++) {
+        int32_t v = scope_buf[i] < 0 ? -scope_buf[i] : scope_buf[i];
+        if (v > pk) pk = (int16_t)v;
+    }
+    check("USB audio pass-through is captured by the HOME scope buffer (SCOPE OUT)",
+          scope_w == 80u * CTL / 2u && pk > 2000);
+    scope_mix = 0;
+}
+
 int main(void)
 {
     memset(uac_out_ring, 0, sizeof uac_out_ring);
     test_fir();
     test_pass_through();
     test_fill_control();
+    test_scope_usb();
     printf(fails ? "USB OUT TEST FAILED (%d)\n" : "usb_out: all ok\n", fails);
     return fails != 0;
 }
