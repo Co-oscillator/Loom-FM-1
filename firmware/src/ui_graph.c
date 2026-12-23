@@ -2912,12 +2912,14 @@ static void graph_title(void)
     cv_text_in(0, y, 240, f, ti, T_THEME, T_SURF);
 }
 
-/* Loom control-surface mode: the phone shows the sequencer, so the FM-1's Seq pages draw the
- * oscilloscope in the panel instead of a duplicate sequencer view. Keys still send their raw
- * edge and mapped note from seq.c, so Loom's step / drum-voice mappings work as before. */
+/* Loom control-surface mode: the phone owns the sequencer, arpeggiator and scale/chord pages,
+ * so the FM-1's Seq / ARP / SCL pages draw the oscilloscope instead of a duplicate local view.
+ * Keys still send their raw edge and chromatic mapped note from seq.c, so Loom's step / drum
+ * mappings and its own arpeggiator work as before. */
 static int ctl_scope_page(void)
 {
-    return ctl_surface && !ui.home && cur_page()->fam == FAM_SEQ;
+    return ctl_surface && !ui.home &&
+           (cur_page()->fam == FAM_SEQ || cur_page()->fam == FAM_ARP || cur_page()->fam == FAM_SCL);
 }
 static uint32_t graph_signature(void)
 {

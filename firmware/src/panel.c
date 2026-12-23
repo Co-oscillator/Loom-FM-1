@@ -54,7 +54,8 @@ static uint32_t panel_btn_of(uint32_t matrix_id)        /* label of a matrix but
  * hardware host will set it with the mode handshake. CC map: KNOB 1..4 = 22..25, SCL held =
  * 26..29; ALGO = 30 (track select), SELECT = 31 (knob-bank select), PRESETS = 32 (Seq step-bank
  * select), all relative: 64 + steps; FX 102, HOME 103, SAVE 104, ENV 105, LFO 106, EDIT 107,
- * GLO 108, ARP 109, PLAY 110, REC 111, SEQ 112; keys = notes 53..79 (F3..G5) plus raw physical
+ * GLO 108, ARP 109, PLAY 110, REC 111, SEQ 112, SCL tap 113 (Scale screen; SCL held is the
+ * shift bank); keys = notes 53..79 (F3..G5), chromatic in control-surface mode, plus raw physical
  * key edges on poly key pressure channel 16, notes 96..122 (seq.c seq_raw_key).
  * FELUCCA_CTL: felucca.c / felucca_web.c define it; the host tests that include panel.c do not,
  * so the code compiles out there. */
@@ -70,6 +71,7 @@ static void uac_out_follow_ctl(void)                   /* control-surface mode: 
 #endif
 #ifdef FELUCCA_CTL
 static uint16_t ctl_knob[4] = {64, 64, 64, 64};
+static uint8_t ctl_scl_down, ctl_scl_moved;
 static void ctl_cc(uint32_t cc, uint32_t v)
 {
     midi_out_event(0x0Bu | 0xB0u << 8 | (cc & 0x7Fu) << 16 | (v & 0x7Fu) << 24);
@@ -82,6 +84,7 @@ static void ctl_note(uint32_t note, uint32_t on)
 static void ctl_surface_set(uint32_t on)
 {
     ctl_surface = on != 0;
+    ctl_scl_down = ctl_scl_moved = 0;
     uac_out_follow_ctl();
 }
 static void ctl_surface_enc(uint32_t role, int32_t steps)
@@ -90,6 +93,8 @@ static void ctl_surface_enc(uint32_t role, int32_t steps)
     uint32_t k;
     if (!ctl_surface || !steps)
         return;
+    if (fm1_in.buttons & (1u << panel.btn[B_SCL]))
+        ctl_scl_moved = 1;                          /* SCL held with a knob is the shift bank, not a tap */
     if (role == EN_ALGO || role == EN_SELECT || role == EN_PRESET) {
         /* Loom ALGO = track, SELECT = knob bank, PRESETS = Seq step bank: relative, 64 = no step */
         uint32_t cc = role == EN_ALGO ? 30u : role == EN_SELECT ? 31u : 32u;
@@ -124,6 +129,22 @@ static void ctl_surface_buttons(uint32_t pressed)
         uint8_t cc;
         if (label >= NB)
             continue;
+        if (label == B_SCL) {
+            /* SCL held is the knob-shift bank (CC 26..29); a tap/release without a knob move sends CC 113
+             * (Loom Android's Scale screen: K1 root, K2 scale). */
+            if ((pressed >> b) & 1u) {
+                ctl_scl_down = 1;
+                ctl_scl_moved = 0;
+            }
+            if (((released >> b) & 1u) && ctl_scl_down) {
+                if (!ctl_scl_moved) {
+                    ctl_cc(113u, 127u);
+                    ctl_cc(113u, 0u);
+                }
+                ctl_scl_down = 0;
+            }
+            continue;
+        }
         cc = CC[label];
         if (!cc)
             continue;

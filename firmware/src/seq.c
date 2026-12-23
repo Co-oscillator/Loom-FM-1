@@ -1096,10 +1096,36 @@ static void keyboard_block(void)
         kb_prev = cur;
         return;
     }
-    if (ctl_surface)                              /* physical key edges before the key's mapped notes */
+    if (ctl_surface) {                            /* physical edges first, then plain chromatic keys */
         for (k = 0; k < 27u; k++)
             if ((ch >> k) & 1u)
                 seq_raw_key(k, (cur >> k) & 1u);
+        for (k = 0; k < 27u; k++) {
+            if (!((ch >> k) & 1u))
+                continue;
+            if ((cur >> k) & 1u) {
+                kb_trk[k] = song.sel;
+                if (kb_asleep) {
+                    kb_note[k] = KB_SILENT;
+                    kb_chn[k] = 0;
+                    continue;
+                }
+                uint32_t n = (uint32_t)clamp(53 + (int32_t)k + 12 * song.octave, 0, 127);
+                kb_note[k] = (uint8_t)n;
+                kb_chn[k] = 1;
+                kb_chord[k][0] = (uint8_t)n;
+                last_note = (uint8_t)n;
+                seq_note_on(&trk[kb_trk[k]], n, 100);
+            } else {
+                if (kb_chn[k])
+                    seq_note_off(&trk[kb_trk[k] % NTRK], kb_note[k]);
+                kb_chn[k] = 0;
+                kb_note[k] = KB_SILENT;
+            }
+        }
+        kb_prev = cur;
+        return;
+    }
     lay = (fm1_in.buttons & kb_mask) || kb_lock;  /* (#83: kb_lock, a layer locked open with no button held) */
     fx = (fm1_in.buttons & perf_mask) || (kb_lock & 2u);
     uint32_t scl = (fm1_in.buttons >> panel.btn[B_SCL]) & 1u;

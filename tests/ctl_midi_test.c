@@ -42,13 +42,12 @@ static void setup(uint32_t ctl)
 static void key_test(void)
 {
     static const uint32_t K = 7;                       /* C4 */
-    uint32_t expect;
+    uint32_t expect = 53u + K;
     setup(1);
-    expect = kb_map(&trk[0], K);
     key_down(K);
     frame();                                           /* also runs ui_input (the old raw key path) */
     drain();
-    check("control surface key: raw physical-key edge first, then one mapped note-on (no duplicate), no local voice",
+    check("control surface key: raw physical-key edge first, then one chromatic note-on, no local voice",
           npkts == 2u && raw_is(pkts[0], K, 1u) && on_is(pkts[1], trk_midi_ch(0), expect, 100u) && gates() == 0u);
     npkts = 0;
     key_up(K);
@@ -56,12 +55,34 @@ static void key_test(void)
     drain();
     check("control surface key release: matching raw key edge, then one note-off",
           npkts == 2u && raw_is(pkts[0], K, 0u) && off_is(pkts[1], trk_midi_ch(0), expect));
+
+    /* Local QNT / CHRD / scale / arp state must not turn control-surface keys into chords or scales. */
+    setup(1);
+    trk[0].p[P_QUANT] = QN_WHITE;
+    trk[0].p[P_CHRD] = CH_PROG;
+    trk[0].p[P_TRANS] = 5;
+    trk[0].p[P_AMODE] = AM_UP;
+    drain();
+    npkts = 0;
+    key_down(K);
+    frame();
+    drain();
+    check("control surface key ignores local scale/chord/transpose/arp: raw edge + one chromatic note",
+          npkts == 2u && raw_is(pkts[0], K, 1u) && on_is(pkts[1], trk_midi_ch(0), expect, 100u) &&
+          gates() == 0u && trk[0].nheld == 0u && trk[0].arp_note == 0u);
+    npkts = 0;
+    key_up(K);
+    frame();
+    drain();
+    check("control surface chromatic key release sends raw edge + one note-off",
+          npkts == 2u && raw_is(pkts[0], K, 0u) && off_is(pkts[1], trk_midi_ch(0), expect));
+
     setup(0);
     key_down(K);
     frame();
     drain();
     check("normal mode key: mapped note-on only, no raw control-surface key edge",
-          npkts >= 1u && on_is(pkts[0], trk_midi_ch(0), expect, 100u) && !raw_is(pkts[0], K, 1u));
+          npkts >= 1u && on_is(pkts[0], trk_midi_ch(0), kb_map(&trk[0], K), 100u) && !raw_is(pkts[0], K, 1u));
     key_up(K);
     frame();
 }
@@ -69,7 +90,7 @@ static void key_test(void)
 static void arp_test(void)
 {
     track_t *t = &trk[0];
-    uint32_t period, i;
+    uint32_t period;
     setup(1);
     t->p[P_AMODE] = AM_UP;
     t->p[P_AOCT] = 1;
@@ -78,33 +99,19 @@ static void arp_test(void)
     period = div_samples((uint32_t)t->p[P_ARATE]);
     key_down(7);                                       /* C4 */
     drain();
-    check("ARP on: holding a key sends only its raw key edge (no performance note yet)",
-          npkts == 1u && raw_is(pkts[0], 7u, 1u) && t->nheld == 1u && gates() == 0u);
+    check("control surface: local FM-1 ARP is bypassed; key sends its chromatic note immediately",
+          npkts == 2u && raw_is(pkts[0], 7u, 1u) && on_is(pkts[1], trk_midi_ch(0), 60u, 100u) &&
+          t->nheld == 0u && t->arp_note == 0u && gates() == 0u);
     npkts = 0;
     arp_tick(t, period);
     drain();
-    check("ARP on: its generated note goes to MIDI OUT (not the raw key), local synth silent",
-          npkts == 1u && on_is(pkts[0], trk_midi_ch(0), t->arp_note, 100u) && on_is(pkts[0], trk_midi_ch(0), 60u, 100u) &&
-          gates() == 0u);
-    npkts = 0;
-    for (i = 0; i < 3u; i++) {
-        arp_tick(t, period);
-        drain();
-    }
-    {
-        uint32_t on = 0, off = 0;
-        for (i = 0; i < npkts; i++) {
-            on += on_is(pkts[i], trk_midi_ch(0), 60u, 100u) || on_is(pkts[i], trk_midi_ch(0), 72u, 100u);
-            off += off_is(pkts[i], trk_midi_ch(0), 60u) || off_is(pkts[i], trk_midi_ch(0), 72u);
-        }
-        check("ARP keeps sending its stepped notes and note-offs (octave range)", on >= 2u && off >= 2u);
-    }
+    check("control surface: local arp tick sends nothing", npkts == 0u && gates() == 0u);
     npkts = 0;
     key_up(7);
-    arp_tick(t, period * 4u);
+    frame();
     drain();
-    check("ARP key release sends the raw key-up and ends the note on MIDI OUT",
-          npkts >= 2u && raw_is(pkts[0], 7u, 0u) && !t->arp_phys && !t->nheld && gates() == 0u);
+    check("control surface: chromatic key release sends raw edge + note-off",
+          npkts == 2u && raw_is(pkts[0], 7u, 0u) && off_is(pkts[1], trk_midi_ch(0), 60u) && gates() == 0u);
 }
 
 static void seq_test(uint32_t ctl)
@@ -164,13 +171,30 @@ static void scl_shift_test(void)
           npkts == 1u && (pkts[0] & 0xFFu) == 0x0Bu && ((pkts[0] >> 8) & 0xFFu) == 0xB0u &&
           ((pkts[0] >> 16) & 0x7Fu) == 26u && ((pkts[0] >> 24) & 0x7Fu) > 64u &&
           !memcmp(before, trk[0].p, sizeof before));
-    btn_up(B_SCL);
-    frame();
     npkts = 0;
+    btn_up(B_SCL);
     frame();
     drain();
     /* after a shift turn the release does not open the scale page (the turn was a combo) */
-    check("control surface: releasing SCL after a shift turn leaves the page as it was", ui.page == 0u);
+    check("control surface: releasing SCL after a shift turn leaves the page as it was and sends no SCL tap CC 113",
+          ui.page == 0u && npkts == 0u);
+}
+
+static void scl_tap_test(void)
+{
+    setup(1);
+    drain();
+    npkts = 0;
+    btn_down(B_SCL);
+    frame();
+    btn_up(B_SCL);
+    frame();
+    drain();
+    check("control surface: an SCL tap (no knob move) emits CC 113 press/release for Loom's Scale screen",
+          npkts == 2u && (pkts[0] & 0xFFu) == 0x0Bu && ((pkts[0] >> 8) & 0xFFu) == 0xB0u &&
+          ((pkts[0] >> 16) & 0x7Fu) == 113u && ((pkts[0] >> 24) & 0x7Fu) == 127u &&
+          (pkts[1] & 0xFFu) == 0x0Bu && ((pkts[1] >> 8) & 0xFFu) == 0xB0u &&
+          ((pkts[1] >> 16) & 0x7Fu) == 113u && ((pkts[1] >> 24) & 0x7Fu) == 0u);
 }
 
 static void encoder_roles_test(void)
@@ -211,19 +235,23 @@ static void seq_scope_test(void)
           ctl_scope_page() && scope_started && scope_hist[0][0] != 0);
     open_family(FAM_ENV);
     check("control surface: non-Seq pages keep their own page graph", !ctl_scope_page());
+    open_family(FAM_ARP);
+    check("control surface: ARP page shows the oscilloscope (Android owns the arpeggiator)", ctl_scope_page());
+    open_family(FAM_SCL);
+    check("control surface: Scale/Chord pages show the oscilloscope (Android owns scale)", ctl_scope_page());
     go_home();
     check("control surface: HOME keeps the oscilloscope / page view (not the Seq override)", !ctl_scope_page());
 
     setup(1);
     open_family(FAM_SEQ);
     {
-        uint32_t expect = kb_map(&trk[0], 7u);
+        uint32_t expect = 53u + 7u;
         drain();
         npkts = 0;
         key_down(7);
         frame();
         drain();
-        check("control surface: Seq page keys still emit the raw physical-key edge then mapped note",
+        check("control surface: Seq page keys still emit the raw physical-key edge then chromatic note",
               npkts == 2u && raw_is(pkts[0], 7u, 1u) && on_is(pkts[1], trk_midi_ch(0), expect, 100u) && gates() == 0u);
         npkts = 0;
         key_up(7);
@@ -233,21 +261,20 @@ static void seq_scope_test(void)
               npkts == 2u && raw_is(pkts[0], 7u, 0u) && off_is(pkts[1], trk_midi_ch(0), expect));
     }
 
-    /* 1.8.9.1: on a DRUM track with the local Seq page open, control-surface keys still emit
-     * normal mapped notes (off-Seq Android plays the active track; on-Seq Android ignores notes
-     * and uses the raw edges for steps / subtrack selection). */
+    /* On a DRUM track with the local Seq page open, control-surface keys still emit their
+     * chromatic mapped notes (off-Seq Android suppresses them and uses the raw key as a pad). */
     setup(1);
     song.sel = 4;
     open_family(FAM_SEQ);
     frame();
     {
-        uint32_t expect = kb_map(&trk[4], 7u);
+        uint32_t expect = 53u + 7u;
         drain();
         npkts = 0;
         key_down(7);
         frame();
         drain();
-        check("control surface: drum-track Seq page keeps keys as a normal keyboard (raw edge + mapped drum note)",
+        check("control surface: drum-track Seq page keeps keys chromatic (raw edge + mapped note)",
               song.grid == 0u && npkts == 2u && raw_is(pkts[0], 7u, 1u) &&
               on_is(pkts[1], trk_midi_ch(4), expect, 100u));
         npkts = 0;
@@ -267,6 +294,7 @@ int main(void)
     seq_test(1);
     seq_test(0);
     scl_shift_test();
+    scl_tap_test();
     encoder_roles_test();
     seq_scope_test();
     printf("control-surface MIDI test done\n");

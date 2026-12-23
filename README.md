@@ -1,6 +1,6 @@
 # Loom FM-1
 
-![Loom FM-1 v1.8.9.1 splash screen](docs/loom-splash.png)
+![Loom FM-1 v1.8.9.2 splash screen](docs/loom-splash.png)
 
 [![License: GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-blue.svg)](LICENSE)
 
@@ -157,6 +157,13 @@ moving **PAN** left or right attenuates the opposite channel.
   not a firmware fault: use a stereo/unbalanced input or split Left and Right into two channels.
 - **The internal speaker** is mono, so it is unaffected by that stereo-input wiring. USB audio is stereo and
   also unaffected.
+
+## New in 1.8.9.2
+
+- **Chromatic control-surface keys:** in control-surface mode the FM-1 keyboard is a plain chromatic keyboard. Local QNT/scale, CHRD chords and progressions, transpose and the FM-1's own arpeggiator are bypassed; keys send raw physical-key edges plus a single chromatic note (F3 = 53 … G5 = 79, with OCT−/OCT+ octave shift), and Loom Android owns the scale and arpeggiator behaviour.
+- **Arpeggiator control screen (FM-1 ARP button, CC 109):** K1 cycles Loom's arpeggio modes (UP, DOWN, UP/DOWN, STAGGER UP, STAGGER DOWN, RANDOM, BACH, BROWNIAN, CONVERGE, DIVERGE, then OFF last); K2 toggles HOLD (right = on, left = off); K3 sets RATE (1/32, 1/16, 1/8, 1/4, 1/2); K4 steps OCTAVES (−3..+3). Long-pressing ARP still toggles the arpeggiator on/off.
+- **Scale control screen (FM-1 SCL tap, CC 113):** K1 cycles the ROOT note C..B in the current octave; K2 cycles the SCALE type. Holding SCL while turning K1–K4 still sends the shifted knob bank (CC 26–29) and does not switch screens.
+- **Control-surface display:** Seq, ARP and Scale/Chord pages show the oscilloscope instead of duplicate local FM-1 pages while Loom Android owns those views.
 
 ## New in 1.8.9.1
 
