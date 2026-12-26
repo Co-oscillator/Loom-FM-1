@@ -235,6 +235,8 @@ static void midi_cc_set(track_t *t, uint32_t id, uint32_t value)
     t->p[id] = (int16_t)v;
     if (param_global_mirror(id))
         master_sync_from(id, (int16_t)v);
+    if (id == P_TPROB)
+        seq_prob_apply(t, v);
     (void)motion_capture(t, id, (int16_t)v);
 }
 /* MIDI LEARN (1.5, Discussion #170): up to ML_N CCs, each set to one parameter of one track, whatever channel it

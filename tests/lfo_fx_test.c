@@ -42,7 +42,7 @@ static int test_lfo_params(void)
 {
     int ok = 1;
     ok &= P_COUNT == 122 && P_E0 == 114 && P_LD1DST == P_AWEIRD + 1 && P_LD4DST + 1 == P_LFOTRK &&
-          P_LFOTRK + 1 == P_MFILT && P_MFILT + 1 == P_MRES && P_MRES + 1 == P_SPROB && P_SPROB + 1 == P_E0;
+          P_LFOTRK + 1 == P_MFILT && P_MFILT + 1 == P_MRES && P_MRES + 1 == P_TPROB && P_TPROB + 1 == P_E0;
     ok &= TP[P_LD1DST].def == LD_PITCH && TP[P_LD2DST].def == LD_CUT && TP[P_LD3DST].def == LD_SHP &&
           TP[P_LD4DST].def == LD_AMP && TP[P_LFOTRK].def == 0 && TP[P_LFOTRK].max == NTRK;
     ok &= TP[P_LD_PIT].min == -64 && TP[P_LD_PIT].max == 63 && TP[P_LD_AMP].min == -64 && TP[P_LD_AMP].max == 63 &&

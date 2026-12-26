@@ -1298,7 +1298,7 @@ static void edit_param(uint32_t slot, int32_t steps)
         return;
     }
     if (chain_busy() && (pg->scope == SC_STEP || pg->graph == GR_STEPS ||
-        0)) {
+        (pg->scope == SC_TRACK && pg->id[0] == P_TPROB))) {
         ui_message("STOP TO EDIT"); return;
     }
     if (pg->scope == SC_STEP) {

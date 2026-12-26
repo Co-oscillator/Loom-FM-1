@@ -640,6 +640,16 @@ static const uint8_t PROJ_DRUM_LFO[] = {
     P_LD1DST, P_LD2DST, P_LD3DST, P_LD4DST
 };
 
+/* The DRUM track's probability macro is stored in the header's reserved byte 65 (the same encoding as a step's
+ * CHANCE: 0 = 100 %, 1..100 %, 101 = 0 %). Older projects wrote 0 there = 100 %. */
+static uint8_t proj_prob_put(int16_t v)
+{
+    if (v >= 100) return 0;
+    if (v <= 0) return 101;
+    return (uint8_t)v;
+}
+static int16_t proj_prob_get(uint8_t b) { return (int16_t)(b == 0 ? 100 : b <= 100 ? b : 0); }
+
 /* A stable serialized schema: first header retains FUN6's fields; at byte66
  * np, format flags, then four byte-param tracks and nine-byte steps; FUN8: the patches at PROJ_FM6_OFF. */
 static int proj_pack(project_store_t *out, const project_t *q)
@@ -648,9 +658,9 @@ static int proj_pack(project_store_t *out, const project_t *q)
     for (t = 0; t < NPART; t++)
         for (i = 0; i < FM6_PACKED; i++)
             if (q->fm6[t][i] > 127u) return 0;
-    if (!chain_valid(&q->chain) || !motion_valid(&q->motion) || P_COUNT > 127u) return 0;
+    if (!chain_valid(&q->chain) || !motion_valid(&q->motion) || P_COUNT > 127u || q->rsv > 101u) return 0;
     memset(out, 0, sizeof *out); memcpy(b, &magic, 4); memcpy(b + 4, &size, 4);
-    memcpy(b + 8, q->g, sizeof q->g); b[62] = q->sel; b[63] = 5u; b[64] = q->phys; b[66] = P_COUNT;
+    memcpy(b + 8, q->g, sizeof q->g); b[62] = q->sel; b[63] = 5u; b[64] = q->phys; b[65] = q->rsv; b[66] = P_COUNT;
     for (t = 0; t < NPART; t++) {
         for (i = 0; i < P_COUNT; i++) {
             if (q->t[t].p[i] < -64 || q->t[t].p[i] > 127) return 0;
@@ -756,10 +766,10 @@ static int proj_unpack(project_t *q, const uint8_t *b, uint32_t st)
     memcpy(&magic, b, 4); memcpy(&size, b + 4, 4); memcpy(&sum, b + st - 4u, 4);
     if (magic != (v7 ? PROJ_MAGIC_V7 : st == PROJ_STORE_V8 ? PROJ_MAGIC_V8 : st == PROJ_STORE_V9 ? PROJ_MAGIC_V9 : PROJ_MAGIC) ||
         size != st || sum != proj_hash(b, st - 4u) ||
-        np < 8u || np > P_COUNT)
+        np < 8u || np > P_COUNT || b[65] > 101u)
         return 0;
     memset(q, 0, sizeof *q); q->magic = PROJ_MAGIC; q->size = sizeof *q;
-    memcpy(q->g, b + 8, sizeof q->g); q->sel = b[62]; q->parts = b[63]; q->phys = b[64];
+    memcpy(q->g, b + 8, sizeof q->g); q->sel = b[62]; q->parts = b[63]; q->phys = b[64]; q->rsv = b[65];
     if (v7 && (q->g[G_RTYPE] < 0 || q->g[G_RTYPE] > 1))
         proj_rtype_room(q->g);
 
@@ -849,6 +859,7 @@ static int proj_unpack(project_t *q, const uint8_t *b, uint32_t st)
             q->t[4].step[i].probability = 0;   /* (0 = 100 %, the canonical value) */
         }
     }
+    q->t[NPART].p[P_TPROB] = proj_prob_get(q->rsv);
 
     if (v10)
         memcpy(&q->chain, b + pos, sizeof q->chain);
@@ -957,6 +968,8 @@ static void proj_bound(project_t *q)
             q->t[t].p[i] = (int16_t)param_fit(d, q->t[t].p[i]);   /* (a retired KIT: the kit it plays) */
         }
     }
+    if (q->rsv > 101u) q->rsv = 0;
+    q->t[NPART].p[P_TPROB] = proj_prob_get(q->rsv);
     q->sum = proj_sum(q);
 }
 
@@ -997,7 +1010,7 @@ static void proj_drum_normalize(project_t *p)
             keep |= PROJ_DRUM_PARAMS[k] == i;
         for (k = 0; k < sizeof(PROJ_DRUM_LFO); k++)
             keep |= PROJ_DRUM_LFO[k] == i;
-        if (!keep)
+        if (!keep && i != P_TPROB)
             p->t[NPART].p[i] = param_desc_of(ENGI_DRUM, i)->def;
     }
     for (i = 0; i < NSTEP; i++) {
@@ -1038,6 +1051,7 @@ static void project_capture(project_t *p)
     p->sc[3] = song.sc[3];
     memcpy(p->name, proj_name, str_len(proj_name));
     proj_drum_normalize(p);
+    p->rsv = proj_prob_put(p->t[NPART].p[P_TPROB]);
     p->sum = proj_sum(p);
 }
 

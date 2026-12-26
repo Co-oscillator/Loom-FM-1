@@ -499,6 +499,8 @@ static void ed_handle(const uint8_t *f, uint32_t n)   /* f: the bytes between F0
                 if (a[0] == 0) {
                     if (param_global_mirror(a[1]))
                         master_sync_from(a[1], *vp);
+                    if (a[1] == P_TPROB)
+                        seq_prob_apply(TSEL, *vp);
                     (void)motion_capture(TSEL, a[1], *vp);
                     load_extend(TSEL);                      /* (ui.c undo: an audition's values after G_ENGSEL) */
                 }
@@ -844,6 +846,8 @@ static void ed_handle(const uint8_t *f, uint32_t n)   /* f: the bytes between F0
                 t->p[a[1]] = (int16_t)enum_orig(d, clamp(ed_rv(a + 2), d->min, d->max));
                 if (param_global_mirror(a[1]))
                     master_sync_from(a[1], t->p[a[1]]);
+                if (a[1] == P_TPROB)
+                    seq_prob_apply(t, t->p[a[1]]);
             }
             (void)motion_capture(t, a[1], t->p[a[1]]);
             ed_known(a[0], a[1]);

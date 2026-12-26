@@ -1243,18 +1243,6 @@ static void seq_stop(void)
     motion_end();
 }
 
-/* A step's effective CHANCE: its own probability scaled by the sequence's global probability (P_SPROB, 0..100 %,
- * a global control mirrored in every track). 100 % leaves every step exactly as it was; 0 % silences every step on
- * every track; in between a step at 80 % with the knob at 50 % plays half as often (40 %). */
-static uint32_t seq_chance(const track_t *t, const step_t *s)
-{
-    uint32_t c = step_chance(s);
-    int32_t g = t->p[P_SPROB];
-    if (g < 0) g = 0;
-    if (g > 100) g = 100;
-    return c * (uint32_t)g / 100u;
-}
-
 /* play one step: TIE extends, REST releases, NOTE (re)triggers its notes, then its lane hits (their GM
  * notes, DRUM_LANE_NOTE; an accented hit at 127); a SLIDE on the previous step makes this one legato with a
  * glide (acid style). skip: bit k = note k, bit 8 + l = the hit of lane l already sounds from live
@@ -1289,9 +1277,9 @@ static __attribute__((noinline)) void seq_step(track_t *t, const step_t *s, uint
     const engine_t *e = ENGINES[eng_idx(t->eng_req)];
     uint32_t qseq = t->p[P_QUANT] == QN_SEQ && !(e->keys && e->keys(t, 0) >= 0);
     if (!(skip & SEQ_REP)) {
-        uint32_t ch = seq_chance(t, s);
         t->rat_left = 0;
-        if ((skip & SEQ_MISS) || (!(skip & SEQ_ROLLED) && ch < 100u && rng() % 100u >= ch)) {
+        if ((skip & SEQ_MISS) ||
+            (!(skip & SEQ_ROLLED) && step_chance(s) < 100u && rng() % 100u >= step_chance(s))) {
             seq_release(t);
             return;
         }
@@ -1416,8 +1404,8 @@ static __attribute__((noinline)) void seq_play(track_t *t, uint32_t idx, uint32_
 {
     const step_t *s = &seq_steps(t)[idx];
     const motion_store_t *m = chain_motion(t);
-    uint32_t skip = SEQ_ROLLED, i, k, ch = seq_chance(t, s);
-    if (ch < 100u && rng() % 100u >= ch)
+    uint32_t skip = SEQ_ROLLED, i, k;
+    if (step_chance(s) < 100u && rng() % 100u >= step_chance(s))
         skip = SEQ_MISS;
     if (m)
         motion_step(t, idx, m, skip == SEQ_ROLLED);

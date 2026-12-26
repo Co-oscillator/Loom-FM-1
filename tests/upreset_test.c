@@ -284,8 +284,8 @@ int main(void)
     ok = P_SLCR == 45 && P_SLDEPTH + 1 == P_M1SRC && P_M4AMT + 1 == P_FM1_ATK && P_FM4_LEVEL + 1 == P_CHRD &&
          P_VOIC + 1 == P_LN0 && P_LN7 + 1 == P_LSYNC && P_SQNT + 1 == P_SPRD && P_SPRD + 1 == P_ITYPE &&
          P_IMIX + 1 == P_FTYPE && P_ESYNC + 1 == P_CMOOD && P_CCMPX + 1 == P_AWEIRD && P_AWEIRD + 1 == P_LD1DST &&
-         P_LD4DST + 1 == P_LFOTRK && P_LFOTRK + 1 == P_MFILT && P_MFILT + 1 == P_MRES && P_MRES + 1 == P_SPROB &&
-         P_SPROB + 1 == P_E0 && P_E0 == 114 && P_COUNT == 122;
+         P_LD4DST + 1 == P_LFOTRK && P_LFOTRK + 1 == P_MFILT && P_MFILT + 1 == P_MRES && P_MRES + 1 == P_TPROB &&
+         P_TPROB + 1 == P_E0 && P_E0 == 114 && P_COUNT == 122;
     for (i = 0; i < 45u; i++)
         ok &= v[i] == (i == P_LD_AMP ? ld_amp_legacy((int16_t)(2000 + i)) : (int16_t)(2000 + i));
     for (i = P_SLCR; i < P_E0; i++)
@@ -305,7 +305,7 @@ int main(void)
     ok = P_E0 == 114 && P_COUNT == 122;
     for (i = 0; i < 111u; i++)
         ok &= v[i] == (i == P_LD_AMP ? -17 : (int16_t)i);
-    ok &= v[P_MFILT] == def[P_MFILT] && v[P_MRES] == def[P_MRES] && v[P_SPROB] == def[P_SPROB];
+    ok &= v[P_MFILT] == def[P_MFILT] && v[P_MRES] == def[P_MRES] && v[P_TPROB] == def[P_TPROB];
     for (i = 0; i < 8u; i++)
         ok &= v[P_E0 + i] == (int16_t)(111u + i - 100u);
     bad += check("1.8.8 record (np 119): engine values moved to P_E0, new masters default, AMP kept signed", ok);

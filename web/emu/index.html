@@ -854,7 +854,7 @@ footer small { font-size: 11px; opacity: .8; }
   <div class="wb-card">
     <h2>📖 Loom FM-1 Illustrated Guide &amp; Interactive Reference Manual</h2>
     <div style="text-align:center; margin: 10px 0 16px;">
-      <img src="img/loom_splash.png" alt="Loom FM-1 v1.8.9.3 splash screen" style="width:min(100%, 340px); height:auto; border-radius:14px;">
+      <img src="img/loom_splash.png" alt="Loom FM-1 v1.8.9.4 splash screen" style="width:min(100%, 340px); height:auto; border-radius:14px;">
     </div>
     <p>Explore the 5-track groovebox architecture, master send effects, per-track insert DSP, and hardware keyboard shortcuts in an illustrated magazine format. Type in the search box below to instantly filter any parameter, button, or engine across the guide.</p>
     <input id="manual-search" class="wb-search" type="search" placeholder="🔍 Search shortcuts, buttons, menus, or parameter names (e.g. Scale, Resample, Save, Duck, Scrub, Slice, Chorus, Delay, Drive)...">
@@ -862,15 +862,15 @@ footer small { font-size: 11px; opacity: .8; }
     <!-- ARTICLE 0: NEW IN 1.8.9 -->
     <div class="mag-card">
       <div class="mag-aside">
-        <img src="img/loom_splash.png" alt="Loom FM-1 v1.8.9.3 neon patch-cable splash">
-        <div class="mag-caption">Loom FM-1 v1.8.9.3 · What's New</div>
+        <img src="img/loom_splash.png" alt="Loom FM-1 v1.8.9.4 neon patch-cable splash">
+        <div class="mag-caption">Loom FM-1 v1.8.9.4 · What's New</div>
       </div>
       <div class="mag-content">
-        <h4>✨ New in Loom FM-1 v1.8.9.3: Blank-Slot Init Project &amp; Global Sequence Probability</h4>
-        <p>1.8.9.3 turns a blank project slot load into a clean init project and adds a single global sequence-probability knob across all tracks. It includes 1.8.9.2's chromatic control-surface keys, ARP / Scale control screens and oscilloscope overrides, plus the 12 BPM minimum tempo, master filter/resonance, scope scaling and MIDI-learn storage fixes.</p>
+        <h4>✨ New in Loom FM-1 v1.8.9.4: Blank-Slot Init Project &amp; Per-Track Probability Macro</h4>
+        <p>1.8.9.4 turns a blank project slot load into a clean init project and adds a per-track probability macro that overrides every step's CHANCE in that track. It includes 1.8.9.2's chromatic control-surface keys, ARP / Scale control screens and oscilloscope overrides, plus the 12 BPM minimum tempo, master filter/resonance, scope scaling and MIDI-learn storage fixes.</p>
         <div class="mag-grid">
           <div class="mag-pill"><strong>Blank slot → Init project:</strong> loading an empty PROJECT slot A–D gives every track its power-on default voice with no FX sends, inserts, SLICER, master filter/resonance, sidechain ducking, LFO routing/modulation, assigned macros, step sequences, song chain or automation. The slot stays empty until saved; damaged projects are still refused as <code>EMPTY SLOT</code>.</div>
-          <div class="mag-pill"><strong>SEQ PROB:</strong> the new SEQ page's <code>K1 PROB</code> (0–100 %, default 100 %) scales every track's step CHANCE together. A step at 80 % with the knob at 50 % plays 40 % of the time; 100 % keeps per-step chances unchanged and 0 % silences every step. Saved with projects and kept across sound loads.</div>
+          <div class="mag-pill"><strong>TRACK PROB:</strong> the new SEQ page's <code>K1 PROB</code> (0–100 %, default 100 %) is a per-track macro — turning it writes every step's CHANCE in the selected track at once. Each track (including DRUM) keeps its own macro value and steps stay editable afterwards; it is a macro write, not a playback multiplier. Saved with projects and kept across sound loads.</div>
           <div class="mag-pill"><strong>12 BPM minimum tempo:</strong> BPM range is now <strong>12–240</strong> (default 120) on GLOBAL BPM, SELECT, tap tempo, web editor/emulator and saved projects/presets. External USB/TRS MIDI clock follows 12 BPM too (6-clock intervals up to 1250 ms, pulse interpolation up to 260 ms); tap tempo resets after 6 seconds. At 12 BPM a quarter is 5 s.</div>
           <div class="mag-pill"><strong>MASTER page (FX family):</strong> <code>K1 M.FLT</code> is a combo low-pass / high-pass sweep — negative values sweep the low-pass down, positive values sweep the high-pass up, <code>0</code> bypasses (bit-identical). <code>K2 M.RES</code> is output resonance 0–127. The filter runs after the FX layer / master chain, before the scope, USB audio and DAC.</div>
           <div class="mag-pill"><strong>LFO DEST:</strong> the destination list now ends with <code>M.FLT</code> and <code>M.RES</code>; any track's LFO can modulate the shared master filter or resonance, and every contributing LFO sums and clamps.</div>

@@ -137,7 +137,7 @@ static int track_ok(const proj_trk_t *n, const proj_trk_v2_t *o, uint32_t t, int
                           k == P_LD_AMP ? ld_amp_legacy(oldv(t, k)) : oldv(t, k));
     for (k = P_LD1DST; k <= P_MRES; k++)
         ok &= n->p[k] == TP[k].def;
-    ok &= n->p[P_SPROB] == TP[P_SPROB].def;
+    ok &= n->p[P_TPROB] == TP[P_TPROB].def;
     ok &= n->p[P_SLCR] == 0 && n->p[P_SLPAT] == TP[P_SLPAT].def && n->p[P_SLRATE] == TP[P_SLRATE].def &&
           n->p[P_SLDEPTH] == TP[P_SLDEPTH].def;
     for (k = P_M1SRC; k <= P_M4AMT; k++)
@@ -263,7 +263,7 @@ int main(void)
                  P_ITYPE + 4 == P_IMIX && P_IMIX + 1 == P_FTYPE && P_FTYPE + 1 == P_ESYNC &&
                  P_ESYNC + 1 == P_CMOOD && P_CMOOD + 1 == P_CCMPX && P_CCMPX + 1 == P_AWEIRD && P_AWEIRD + 1 == P_LD1DST &&
                  P_LD4DST + 1 == P_LFOTRK && P_LFOTRK + 1 == P_MFILT && P_MFILT + 1 == P_MRES &&
-                 P_MRES + 1 == P_SPROB && P_SPROB + 1 == P_E0 && P_E0 == 114 &&
+                 P_MRES + 1 == P_TPROB && P_TPROB + 1 == P_E0 && P_E0 == 114 &&
                  P_COUNT == PROJ_NP_V3 + 65u && PROJ_NP_V3 == PROJ_NP_V2 + 4u);
     bad += check("FUN10 fits one flash object, the retained cache in NOINIT", sizeof(project_store_t) <= 4096u - 256u &&
                  sizeof(project_store_t) == 3840u && 0xC8u + 4u * sizeof(project_store_t) <= 0x3D50u);

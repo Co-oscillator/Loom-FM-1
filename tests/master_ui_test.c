@@ -70,60 +70,84 @@ static int test_master_ui(void)
     memset(favorites.factory[14], 0, 32);
     bad += check("MIDI-learn CC 20/21 mapped to M.RESO / M.FILT: global update from any track", ok);
 
-    /* 1.8.9.3: SEQ PROB - one knob for all tracks' step probability (mirrored like the master settings) */
+    /* 1.8.9.4: TRACK PROB - each track's own macro knob writes every step's CHANCE in that track */
     ui_power_on();
-    for (k = 0; k < NTRK; k++)
-        ok &= trk[k].p[P_SPROB] == 100;
-    go_title("SEQ PROB");
+    for (k = 0; k < NTRK; k++) {
+        ok &= trk[k].p[P_TPROB] == 100;
+        step_set_chance(&trk[k].step[0], 80);
+        step_set_chance(&trk[k].step[1], 30);
+    }
+    go_title("TRACK PROB");
     frame();
     ok &= !ui.home && cur_page()->fam == FAM_SEQ && cur_page()->scope == SC_TRACK &&
-          cur_page()->id[0] == P_SPROB && cur_page()->id[1] == 0xFF;
-    turn(EN_K1, -40);                                 /* 100 -> 60 */
-    ok &= trk[0].p[P_SPROB] == 60;
-    for (k = 0; k < NTRK; k++)
-        ok &= trk[k].p[P_SPROB] == 60;
-    turn(EN_ALGO, 1);                                 /* another track: the mirror is the same value */
-    turn(EN_K1, -10);                                 /* 60 -> 50 */
-    for (k = 0; k < NTRK; k++)
-        ok &= trk[k].p[P_SPROB] == 50;
-    turn(EN_K1, 100);
-    ok &= trk[0].p[P_SPROB] == 100;
-    bad += check("SEQ PROB: K1 sets one global probability, mirrored to all tracks (including DRUM)", ok);
-
-    /* it multiplies each step's own CHANCE, default 100 % leaves every step's chance untouched */
-    {
-        step_t s;
-        memset(&s, 0, sizeof s);
-        s.time = ST_NOTE;
-        s.n = 1;
-        ok = 1;
-        step_set_chance(&s, 50);
-        for (k = 0; k < NTRK; k++) trk[k].p[P_SPROB] = 100;
-        ok &= seq_chance(&trk[0], &s) == 50;
-        for (k = 0; k < NTRK; k++) trk[k].p[P_SPROB] = 50;
-        ok &= seq_chance(&trk[0], &s) == 25 && seq_chance(&trk[4], &s) == 25;
-        step_set_chance(&s, 100);
-        ok &= seq_chance(&trk[0], &s) == 50;
-        for (k = 0; k < NTRK; k++) trk[k].p[P_SPROB] = 0;
-        ok &= seq_chance(&trk[0], &s) == 0 && seq_chance(&trk[4], &s) == 0;
-        step_set_chance(&s, 0);
-        for (k = 0; k < NTRK; k++) trk[k].p[P_SPROB] = 100;
-        ok &= seq_chance(&trk[0], &s) == 0;
-        bad += check("SEQ PROB scales each step's CHANCE across all tracks (step 50 % x 50 % = 25 %; 0 % silent)", ok);
+          cur_page()->id[0] == P_TPROB && cur_page()->id[1] == 0xFF;
+    turn(EN_K1, -40);                                 /* track 1: 100 -> 60, overwrites all its steps */
+    ok &= trk[0].p[P_TPROB] == 60;
+    for (i = 0; i < NSTEP; i++)
+        ok &= step_chance(&trk[0].step[i]) == 60;
+    for (k = 1; k < NTRK; k++) {
+        ok &= trk[k].p[P_TPROB] == 100 && step_chance(&trk[k].step[0]) == 80 && step_chance(&trk[k].step[1]) == 30;
     }
+    turn(EN_ALGO, 1);                                 /* track 2: its own macro, 100 -> 40 */
+    turn(EN_K1, -60);
+    ok &= trk[1].p[P_TPROB] == 40;
+    for (i = 0; i < NSTEP; i++)
+        ok &= step_chance(&trk[1].step[i]) == 40;
+    ok &= trk[0].p[P_TPROB] == 60 && step_chance(&trk[0].step[0]) == 60;
+    bad += check("TRACK PROB: one knob per track writes all 64 steps' CHANCE; other tracks keep their own",
+                 ok);
 
-    /* a sound load keeps it; a project save/load restores it */
-    for (k = 0; k < NTRK; k++) trk[k].p[P_SPROB] = 35;
+    for (k = 0; k < 3u; k++) turn(EN_ALGO, 1);        /* to DRUM (track 5) */
+    turn(EN_K1, -70);                                 /* 100 -> 30 */
+    ok = trk[4].p[P_TPROB] == 30;
+    for (i = 0; i < NSTEP; i++)
+        ok &= step_chance(&trk[4].step[i]) == 30;
+    ok &= trk[0].p[P_TPROB] == 60 && trk[1].p[P_TPROB] == 40;
+    bad += check("TRACK PROB works on the DRUM track too, without changing T1 / T2", ok);
+
+    /* a step edited afterwards keeps its own CHANCE; turning the macro again overwrites it; no playback scaling */
+    song.sel = 0;
+    step_set_chance(&trk[0].step[5], 85);
+    ok = step_chance(&trk[0].step[5]) == 85 && step_chance(&trk[0].step[4]) == 60 && trk[0].p[P_TPROB] == 60;
+    turn(EN_K1, -10);                                 /* 60 -> 50: every step again */
+    ok &= trk[0].p[P_TPROB] == 50 && step_chance(&trk[0].step[5]) == 50 && step_chance(&trk[0].step[0]) == 50;
+    step_set_chance(&trk[0].step[5], 85);
+    trk[0].p[P_TPROB] = 20;                           /* direct param write is not a playback multiplier */
+    ok &= step_chance(&trk[0].step[5]) == 85 && step_chance(&trk[0].step[4]) == 50;
+    turn(EN_K1, -20);                                 /* 20 -> 0: every step silent */
+    for (i = 0; i < NSTEP; i++)
+        ok &= step_chance(&trk[0].step[i]) == 0;
+    turn(EN_K1, 100);                                 /* back to 100 */
+    for (i = 0; i < NSTEP; i++)
+        ok &= step_chance(&trk[0].step[i]) == 100;
+    bad += check("TRACK PROB: later step edits stay put until the macro moves again; 0 % silent, 100 % restored", ok);
+
+    /* a sound load keeps the per-track macro and steps; a project save/load restores each track's value and edits */
+    trk[0].p[P_TPROB] = 35;
+    seq_prob_apply(&trk[0], 35);
     apply_preset_to(TSEL, 1);
-    ok = 1;
-    for (k = 0; k < NTRK; k++) ok &= trk[k].p[P_SPROB] == 35;
-    bad += check("sound preset load keeps the global sequence probability", ok);
+    ok = trk[0].p[P_TPROB] == 35 && step_chance(&trk[0].step[0]) == 35;
+    bad += check("sound preset load keeps the track probability macro and the steps", ok);
+    for (k = 0; k < NTRK; k++) {
+        trk[k].p[P_TPROB] = (int16_t)(50 + k * 5);
+        seq_prob_apply(&trk[k], trk[k].p[P_TPROB]);
+    }
+    step_set_chance(&trk[0].step[0], 85);
+    step_set_chance(&trk[1].step[2], 90);
+    step_set_chance(&trk[4].step[3], 25);
     project_save(0);
-    for (k = 0; k < NTRK; k++) trk[k].p[P_SPROB] = 70;
+    for (k = 0; k < NTRK; k++) {
+        trk[k].p[P_TPROB] = 10;
+        seq_prob_apply(&trk[k], 10);
+    }
     project_load(0);
     ok = 1;
-    for (k = 0; k < NTRK; k++) ok &= trk[k].p[P_SPROB] == 35;
-    bad += check("project save/load restores the global sequence probability", ok);
+    for (k = 0; k < NTRK; k++)
+        ok &= trk[k].p[P_TPROB] == (int16_t)(50 + k * 5);
+    ok &= step_chance(&trk[0].step[0]) == 85 && step_chance(&trk[0].step[1]) == 50 &&
+          step_chance(&trk[1].step[2]) == 90 && step_chance(&trk[1].step[0]) == 55 &&
+          step_chance(&trk[4].step[3]) == 25 && step_chance(&trk[4].step[0]) == 70;
+    bad += check("project save/load restores each track's probability macro and custom per-step chances", ok);
 
     /* loading a blank slot builds the init project: default voices, no FX / LFO / macro / sequences */
     ui_power_on();
@@ -159,7 +183,7 @@ static int test_master_ui(void)
         ok &= t->p[P_REV] == 0 && t->p[P_CHOR] == 0 && t->p[P_DLY] == 0 && t->p[P_DIST] == 0 &&
               t->p[P_ITYPE] == 0 && t->p[P_SLCR] == 0 && t->p[P_AMODE] == 0 &&
               t->p[P_LD_PIT] == 0 && t->p[P_LD_FLT] == 0 && t->p[P_LD_SHP] == 0 && t->p[P_LD_AMP] == 0 &&
-              t->p[P_LFOTRK] == 0 && t->p[P_MFILT] == 0 && t->p[P_MRES] == 0 && t->p[P_SPROB] == 100;
+              t->p[P_LFOTRK] == 0 && t->p[P_MFILT] == 0 && t->p[P_MRES] == 0 && t->p[P_TPROB] == 100;
     }
     for (k = 0; k < NMACROS; k++)
         ok &= !macro_is_assigned(k);
