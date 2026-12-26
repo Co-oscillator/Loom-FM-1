@@ -233,7 +233,7 @@ static void midi_cc_set(track_t *t, uint32_t id, uint32_t value)
     if (d->max <= d->min || t->p[id] == v)
         return;
     t->p[id] = (int16_t)v;
-    if (id == P_MFILT || id == P_MRES)
+    if (param_global_mirror(id))
         master_sync_from(id, (int16_t)v);
     (void)motion_capture(t, id, (int16_t)v);
 }

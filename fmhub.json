@@ -1,5 +1,5 @@
 {
-  "what": "Five-track groovebox for the M-VAVE FM-1: 14 synth and sampler engines, a 64-step sequencer with chords, arpeggio and song chains. Android Loom USB control surface with audio pass-through, cross-track LFO routing, macros, master filter and resonance, and a tempo-linked mountain-range scope.",
+  "what": "Five-track groovebox for the M-VAVE FM-1: 14 synth and sampler engines, a 64-step sequencer with chords, arpeggio, global sequence probability and song chains, plus blank-slot init projects. Android Loom USB control surface with audio pass-through, cross-track LFO routing, macros, master filter and resonance, and a tempo-linked mountain-range scope.",
   "author": "Co-oscillator",
   "kinds": ["groove"],
   "play": "https://co-oscillator.github.io/Loom-FM-1/",

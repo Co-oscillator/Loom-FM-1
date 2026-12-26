@@ -1147,7 +1147,7 @@ static int param_kept(uint32_t i)
 {
     return i == P_LEVEL || i == P_PAN || i == P_MUTE || (i >= P_AMODE && i <= P_SGATE) ||
            (i >= P_SLCR && i <= P_SLDEPTH) || i == P_CHRD || i == P_VOIC || i == P_SQNT ||
-           i == P_MFILT || i == P_MRES;             /* master filter / resonance: global, not the sound's */
+           i == P_MFILT || i == P_MRES || i == P_SPROB;   /* global: master filter / resonance / sequence probability */
 }
 
 /* a retired preset kept as an alias, so stored preset numbers stay valid: SAMPLE 1, once TRANH, is PIANO

@@ -2747,7 +2747,7 @@ static int test_page_cycles(void)
     for (i = 0; i < NPAGES; i++) {                       /* every page in a family its button reaches, and its LED */
         uint32_t f = PAGES[i].fam;
         ok &= f != FAM_SEQ || PAGES[i].graph == GR_ROLL || PAGES[i].graph == GR_STEPS ||
-              PAGES[i].graph == GR_EVENTS || str_eq(PAGES[i].title, "DETAIL");
+              PAGES[i].graph == GR_EVENTS || str_eq(PAGES[i].title, "DETAIL") || str_eq(PAGES[i].title, "SEQ PROB");
         ok &= f != FAM_GLO || str_eq(PAGES[i].title, "GLOBAL");   /* (GLOBAL is GLO's only page) */
         ok &= f != FAM_TRK || PAGES[i].graph == GR_TRK || PAGES[i].graph == GR_SONG ||
               str_eq(PAGES[i].title, "MACROS");   /* HOME's: MIXER MACROS SONG */
@@ -6698,8 +6698,10 @@ static int test_seq_tools(void)
     press(B_SEQ); frames(320);
     ok &= str_eq(cur_page()->title, "AUTOMATION");
     press(B_SEQ); frames(320);
+    ok &= str_eq(cur_page()->title, "SEQ PROB");
+    press(B_SEQ); frames(320);
     ok &= str_eq(cur_page()->title, "4x4 STEP");
-    bad += check("1.2: a tap on STEP: 4x4 PAT, 8x8 STEP, 8x8 PAT, DETAIL, AUTOMATION, 4x4 STEP", ok);
+    bad += check("1.2: a tap on STEP: 4x4 PAT, 8x8 STEP, 8x8 PAT, DETAIL, AUTOMATION, SEQ PROB, 4x4 STEP", ok);
     go_title("ENV"); frame();
     press(B_SEQ); frames(320);
     ok = cur_page()->graph == GR_ROLL;                  /* (the SEQ page shown last: 4x4 STEP) */

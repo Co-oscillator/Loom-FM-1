@@ -854,7 +854,7 @@ footer small { font-size: 11px; opacity: .8; }
   <div class="wb-card">
     <h2>📖 Loom FM-1 Illustrated Guide &amp; Interactive Reference Manual</h2>
     <div style="text-align:center; margin: 10px 0 16px;">
-      <img src="img/loom_splash.png" alt="Loom FM-1 v1.8.9.2 splash screen" style="width:min(100%, 340px); height:auto; border-radius:14px;">
+      <img src="img/loom_splash.png" alt="Loom FM-1 v1.8.9.3 splash screen" style="width:min(100%, 340px); height:auto; border-radius:14px;">
     </div>
     <p>Explore the 5-track groovebox architecture, master send effects, per-track insert DSP, and hardware keyboard shortcuts in an illustrated magazine format. Type in the search box below to instantly filter any parameter, button, or engine across the guide.</p>
     <input id="manual-search" class="wb-search" type="search" placeholder="🔍 Search shortcuts, buttons, menus, or parameter names (e.g. Scale, Resample, Save, Duck, Scrub, Slice, Chorus, Delay, Drive)...">
@@ -862,13 +862,15 @@ footer small { font-size: 11px; opacity: .8; }
     <!-- ARTICLE 0: NEW IN 1.8.9 -->
     <div class="mag-card">
       <div class="mag-aside">
-        <img src="img/loom_splash.png" alt="Loom FM-1 v1.8.9.2 neon patch-cable splash">
-        <div class="mag-caption">Loom FM-1 v1.8.9.2 · What's New</div>
+        <img src="img/loom_splash.png" alt="Loom FM-1 v1.8.9.3 neon patch-cable splash">
+        <div class="mag-caption">Loom FM-1 v1.8.9.3 · What's New</div>
       </div>
       <div class="mag-content">
-        <h4>✨ New in Loom FM-1 v1.8.9.2: Chromatic Control-Surface Keys, ARP / Scale Control Screens</h4>
-        <p>1.8.9.2 makes control-surface keys chromatic (local scale/chord/arp bypassed so Loom Android owns scale and arpeggio behaviour), adds ARP knob assignments (K1 mode incl. Off last, K2 hold, K3 rate, K4 octaves) and SCL-tap Scale controls (K1 root, K2 scale), and shows the oscilloscope on the FM-1's Seq/ARP/Scale pages. It includes 1.8.9.1's 12 BPM minimum tempo, control-surface mappings, scope scaling and MIDI-learn storage fixes.</p>
+        <h4>✨ New in Loom FM-1 v1.8.9.3: Blank-Slot Init Project &amp; Global Sequence Probability</h4>
+        <p>1.8.9.3 turns a blank project slot load into a clean init project and adds a single global sequence-probability knob across all tracks. It includes 1.8.9.2's chromatic control-surface keys, ARP / Scale control screens and oscilloscope overrides, plus the 12 BPM minimum tempo, master filter/resonance, scope scaling and MIDI-learn storage fixes.</p>
         <div class="mag-grid">
+          <div class="mag-pill"><strong>Blank slot → Init project:</strong> loading an empty PROJECT slot A–D gives every track its power-on default voice with no FX sends, inserts, SLICER, master filter/resonance, sidechain ducking, LFO routing/modulation, assigned macros, step sequences, song chain or automation. The slot stays empty until saved; damaged projects are still refused as <code>EMPTY SLOT</code>.</div>
+          <div class="mag-pill"><strong>SEQ PROB:</strong> the new SEQ page's <code>K1 PROB</code> (0–100 %, default 100 %) scales every track's step CHANCE together. A step at 80 % with the knob at 50 % plays 40 % of the time; 100 % keeps per-step chances unchanged and 0 % silences every step. Saved with projects and kept across sound loads.</div>
           <div class="mag-pill"><strong>12 BPM minimum tempo:</strong> BPM range is now <strong>12–240</strong> (default 120) on GLOBAL BPM, SELECT, tap tempo, web editor/emulator and saved projects/presets. External USB/TRS MIDI clock follows 12 BPM too (6-clock intervals up to 1250 ms, pulse interpolation up to 260 ms); tap tempo resets after 6 seconds. At 12 BPM a quarter is 5 s.</div>
           <div class="mag-pill"><strong>MASTER page (FX family):</strong> <code>K1 M.FLT</code> is a combo low-pass / high-pass sweep — negative values sweep the low-pass down, positive values sweep the high-pass up, <code>0</code> bypasses (bit-identical). <code>K2 M.RES</code> is output resonance 0–127. The filter runs after the FX layer / master chain, before the scope, USB audio and DAC.</div>
           <div class="mag-pill"><strong>LFO DEST:</strong> the destination list now ends with <code>M.FLT</code> and <code>M.RES</code>; any track's LFO can modulate the shared master filter or resonance, and every contributing LFO sums and clamps.</div>
@@ -1231,7 +1233,7 @@ footer small { font-size: 11px; opacity: .8; }
         <h4>💾 SAVE Menu Pages &amp; Project Workflow (Pages 1–5)</h4>
         <p>Manage sounds, projects, phrases, and personal boot templates across 5 organized pages. Tap <strong>SAVE</strong> to open; turn K1 to browse pages:</p>
         <div class="mag-grid">
-          <div class="mag-pill"><strong>1/5 PROJECT:</strong> Full song memory (slots <code>A</code>–<code>D</code>). Turn K1 to choose slot, K3 to Load, K4 to Save. Turn K2 (<code>INIT+</code>) to save your current layout as the custom boot template.</div>
+          <div class="mag-pill"><strong>1/5 PROJECT:</strong> Full song memory (slots <code>A</code>–<code>D</code>). Turn K1 to choose slot, K3 to Load, K4 to Save. Loading a blank slot builds the Init project (default voices, no FX/LFO/macros/sequences). Turn K2 (<code>INIT+</code>) to save your current layout as the custom boot template.</div>
           <div class="mag-pill"><strong>2/5 TOOLS:</strong> Quick-reset tools. <code>TRACK</code> resets active track; <code>SEQ</code> clears step pattern; <code>SOUND</code> resets synth patch; <code>LOCKS</code> removes automation.</div>
           <div class="mag-pill"><strong>3/5 USER:</strong> 32 flash user patch slots (<code>U01</code>–<code>U32</code>). Save custom sounds on the active track or load them into any track.</div>
           <div class="mag-pill"><strong>4/5 PRESETS:</strong> The preset browser for the track's engine: turn the PRESETS knob or K1 to scroll, and load the one shown.</div>

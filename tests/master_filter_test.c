@@ -56,15 +56,17 @@ static double master_energy(double freq, uint32_t blocks, int32_t *peak)
 static int test_params(void)
 {
     int ok = 1;
-    ok &= P_COUNT == 121 && P_E0 == 113 && P_LFOTRK + 1 == P_MFILT && P_MFILT + 1 == P_MRES && P_MRES + 1 == P_E0;
+    ok &= P_COUNT == 122 && P_E0 == 114 && P_LFOTRK + 1 == P_MFILT && P_MFILT + 1 == P_MRES && P_MRES + 1 == P_SPROB &&
+          P_SPROB + 1 == P_E0;
     ok &= TP[P_MFILT].fmt == F_BIPCT && TP[P_MFILT].min == -64 && TP[P_MFILT].max == 63 && TP[P_MFILT].def == 0 &&
-          TP[P_MRES].fmt == F_PCT && TP[P_MRES].min == 0 && TP[P_MRES].max == 127 && TP[P_MRES].def == 0;
+          TP[P_MRES].fmt == F_PCT && TP[P_MRES].min == 0 && TP[P_MRES].max == 127 && TP[P_MRES].def == 0 &&
+          TP[P_SPROB].fmt == F_PCT && TP[P_SPROB].min == 0 && TP[P_SPROB].max == 100 && TP[P_SPROB].def == 100;
     ok &= LD_MFILT == LD_E8 + 1 && LD_MRES == LD_MFILT + 1 && LD_N == 21 &&
           !strcmp(N_LFDST[LD_MFILT], "M.FLT") && !strcmp(N_LFDST[LD_MRES], "M.RES");
     ok &= MACRO_DEST_MFILTER == 15 && MACRO_DEST_MRESO == 16 && MACRO_DEST_N == 17 &&
           !strcmp(macro_dest_name(3, MACRO_DEST_MFILTER), "M.FLT") &&
           !strcmp(macro_dest_name(2, MACRO_DEST_MRESO), "M.RES");
-    check("parameters: 121 total, MFILT (-64..63 bipolar) + MRES (0..127), LFO + macro destinations", ok);
+    check("parameters: 122 total, MFILT (-64..63 bipolar) + MRES (0..127) + SPROB (0..100), LFO + macro destinations", ok);
     return ok ? 0 : 1;
 }
 

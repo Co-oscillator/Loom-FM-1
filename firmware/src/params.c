@@ -208,6 +208,7 @@ static const param_desc_t TP[P_COUNT] = {
     [P_LFOTRK] = PE("TRACK", N_LFOTRK, 0),
     [P_MFILT] = PD("M.FLT", F_BIPCT, -64, 63, 0),
     [P_MRES] = PD("M.RES", F_PCT, 0, 127, 0),
+    [P_SPROB] = PD("PROB", F_PCT, 0, 100, 100),   /* 1.8.9.3: global sequence probability, applied to every track's step CHANCE */
 };
 
 /* the INSERT's A B C as its TYPE means them (TP's ranges and defaults): the drives DRIVE TONE LEVEL, CRUSH BITS RATE
@@ -315,12 +316,14 @@ static const param_desc_t *track_desc(const track_t *t, uint32_t id)
     return &TP[id];
 }
 
-/* 1.8.8.x: the two master controls are global, but stored in each track's common parameter block so the
- * project, user preset and editor formats map them by P_COUNT (like every common parameter). Keep every track's
- * copy equal: the audio ISR reads track 1's (trk[0]), and a UI, editor or MIDI-CC write to any track reaches all. */
+/* 1.8.8.x/1.8.9.3: the global controls (master filter, master resonance, sequence probability) are global, but
+ * stored in each track's common parameter block so the project, user preset and editor formats map them by P_COUNT
+ * (like every common parameter). Keep every track's copy equal: the audio ISR reads track 1's (trk[0]), and a UI,
+ * editor or MIDI-CC write to any track reaches all. */
+static inline int param_global_mirror(uint32_t id) { return id == P_MFILT || id == P_MRES || id == P_SPROB; }
 static inline void master_sync_from(uint32_t id, int16_t v)
 {
-    if (id != P_MFILT && id != P_MRES)
+    if (!param_global_mirror(id))
         return;
     for (uint32_t k = 0; k < NTRK; k++)
         trk[k].p[id] = v;
@@ -330,9 +333,10 @@ static inline void master_sync_all(void)
     for (uint32_t k = 1; k < NTRK; k++) {
         trk[k].p[P_MFILT] = trk[0].p[P_MFILT];
         trk[k].p[P_MRES] = trk[0].p[P_MRES];
+        trk[k].p[P_SPROB] = trk[0].p[P_SPROB];
     }
 }
-/* a generic write that went through a p[] pointer (UI knob, momentary, etc.): keep the master mirrors equal */
+/* a generic write that went through a p[] pointer (UI knob, momentary, etc.): keep the global mirrors equal */
 static inline void param_written(int16_t *vp)
 {
     if (!vp)
@@ -340,6 +344,7 @@ static inline void param_written(int16_t *vp)
     for (uint32_t k = 0; k < NTRK; k++) {
         if (vp == &trk[k].p[P_MFILT]) { master_sync_from(P_MFILT, *vp); return; }
         if (vp == &trk[k].p[P_MRES]) { master_sync_from(P_MRES, *vp); return; }
+        if (vp == &trk[k].p[P_SPROB]) { master_sync_from(P_SPROB, *vp); return; }
     }
 }
 
@@ -645,6 +650,7 @@ static const page_t PAGES[] = {
     {"8x8 PAT", FAM_SEQ, SC_TRACK, GR_STEPS, {P_SLEN, P_SDIV, P_SSWING, P_SHUMAN}},
     {"DETAIL", FAM_SEQ, SC_STEP, GR_ROLL, {0, 1, 2, 3}},   /* 1.5.1: the cursor step's CHANCE RATCH NUDGE VEL */
     {"AUTOMATION", FAM_SEQ, SC_TRACK, GR_EVENTS, {0xFF, 0xFF, 0xFF, 0xFF}},   /* the locks, events, CHANCE and RATCH */
+    {"SEQ PROB", FAM_SEQ, SC_TRACK, GR_NONE, {P_SPROB, 0xFF, 0xFF, 0xFF}},   /* 1.8.9.3: all tracks' step probability */
     /* HOME's pages (1.2): HOME tapped on HOME the MIXER (up to 1.1.5 GLO's; LEVEL PAN REV MUTE), again CLOCK (up to 1.1.5
      * GLO > GLOBAL; its TUNE is MENU > AUDIO's now), again HOME (ui.c home_tap) */
     {"MIXER", FAM_TRK, SC_TRK, GR_TRK, {0, 1, 2, 3}},

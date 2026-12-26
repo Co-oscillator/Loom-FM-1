@@ -1,6 +1,6 @@
 # Loom FM-1
 
-![Loom FM-1 v1.8.9.2 splash screen](docs/loom-splash.png)
+![Loom FM-1 v1.8.9.3 splash screen](docs/loom-splash.png)
 
 [![License: GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-blue.svg)](LICENSE)
 
@@ -59,7 +59,8 @@ Archived roadmap and future-hardware notes: [`ROADMAP.md`](ROADMAP.md). Current 
   that parameter for that step only; EDIT with the step held clears its locks. **SEQ > AUTOMATION** is one list of
   everything that happens on the track's steps: PLAY / CLEAR, QUANTIZE, each step's CHANCE, RATCH, NUDGE and VEL, its
   locks and automation events; change their step, parameter or value, turn a lock into automation or back, add or
-  delete one. 128 records shared by the four tracks. SAVE held undoes every edit
+  delete one. 128 records shared by the four tracks. SAVE held undoes every edit. **SEQ > SEQ PROB** adds one global
+  **PROB** knob (K1, 0–100 %) that scales every step's CHANCE across all tracks
 - **SEQ TOOLS:** hold SEQ on any page for tools on the keys: CLEAR, REVERSE, SHIFT < / >, **RANDOM** (a new beat,
   or new notes in the scale on the same rhythm) and **COOK** (changes the pattern a little each press); on a DRUM
   track also BEAT and each lane's CLEAR, REVERSE, FILL and RANDOM; KNOB 1–4 are LEN, DIV, SWING and GATE. Each tool
@@ -102,7 +103,8 @@ Archived roadmap and future-hardware notes: [`ROADMAP.md`](ROADMAP.md). Current 
   pressed breathes softly instead of blinking
 - **Presets:** factory presets, 32 user preset slots and 4 projects, named on the device (an FM6
   sound keeps its own patch in both); user presets get a category, and a project can get a random name; projects
-  from every earlier version load. The PRESETS knob changes the sound from every page that is not a list.
+  from every earlier version load. Loading a blank project slot builds an **init project** (the power-on voices with
+  no FX, inserts, LFO routing, macros, step sequences, song chain or automation). The PRESETS knob changes the sound from every page that is not a list.
   Turn the FM-1 off and on and the music is as you left it (MENU > RESTORE LAST, an autosave of its own,
   written only when stopped and idle)
 - **Screen:** flat UI with Inter Tight and Fukiai icons, FLAT or LINE style, 10 palettes including
@@ -157,6 +159,12 @@ moving **PAN** left or right attenuates the opposite channel.
   not a firmware fault: use a stereo/unbalanced input or split Left and Right into two channels.
 - **The internal speaker** is mono, so it is unaffected by that stereo-input wiring. USB audio is stereo and
   also unaffected.
+
+## New in 1.8.9.3
+
+- **Blank project slot → Init project:** loading an empty `PROJECT` slot (A–D) now builds a clean init project instead of only saying `EMPTY SLOT`. Every track gets its power-on default voice (engine and preset), with all FX sends, inserts, SLICER, master filter / resonance and sidechain ducking off, no LFO modulation or routing, no assigned macros, and every step sequence, song chain and automation record empty. Global tempo, swing, MIDI routing and FX settings return to their defaults; the slot stays empty until saved. Stored projects that are damaged are still refused as `EMPTY SLOT`. The web editor refreshes after the blank load and reports the init project.
+- **One global sequence probability knob (`SEQ PROB`):** a new SEQ page gives K1 **PROB** (0–100 %, default 100 %). It scales every track's per-step CHANCE together: a step at 80 % with the knob at 50 % plays 40 % of the time, 100 % preserves every step's own chance, and 0 % silences all steps on all five tracks. The value is a global mirror stored in every track (like the master filter), kept across sound and user-preset loads, included in the editor protocol, and saved/restored with projects.
+- **Compatibility:** common parameter `P_SPROB` is appended before the engine parameters (`P_COUNT` 122, `P_E0` 114); older projects and user presets load it at 100 %. Blank-slot init ships in the package and browser emulator.
 
 ## New in 1.8.9.2
 

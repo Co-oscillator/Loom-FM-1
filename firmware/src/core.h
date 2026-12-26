@@ -85,6 +85,7 @@ enum {                          /* per-track parameters */
     P_LD1DST, P_LD2DST, P_LD3DST, P_LD4DST,    /* 1.8.8: LFO DEST slots 1..4: configurable destination, amount P_LD_* */
     P_LFOTRK,                                  /* 1.8.8: LFO routing target (0 SELF, 1 T1 .. 4 T4, 5 DRM) */
     P_MFILT, P_MRES,                           /* 1.8.8.x: master output filter (LP/HP, 0 bypass) and resonance; global, mirrored in every track */
+    P_SPROB,                                   /* 1.8.9.3: global sequence step probability (0..100 %, 100 = each step's own CHANCE); global, mirrored */
     P_E0, P_E1, P_E2, P_E3, P_E4, P_E5, P_E6, P_E7,
     P_COUNT
 };

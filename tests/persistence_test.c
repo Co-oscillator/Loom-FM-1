@@ -606,6 +606,20 @@ int main(void)
         proj_slot[0] = old;
         st_save(OBJ_PROJECT0, &proj_slot[0], sizeof proj_slot[0]);
     }
+    {   /* 1.8.9.3: a blank flash slot loads the init project (damaged slots above still refused) */
+        reset();
+        trk[0].step[0] = (step_t){{60}, 1, ST_NOTE, 0, 96, 0, 0};
+        trk[0].p[P_REV] = 90;
+        trk[0].p[P_ATK] = 100;
+        song.g[G_BPM] = 99;
+        ui.msg[0] = 0;
+        project_load(0);
+        bad += check("loading a blank flash slot builds an init project (default voice, no FX or steps)",
+                     !strcmp(ui.msg, "INIT PROJECT") && !project_used(0) && erases == 0 &&
+                     trk[0].eng_req == TRK_DEF[0][0] && trk[0].preset == (uint8_t)(TRK_DEF[0][1] % ENGINES[TRK_DEF[0][0]]->npresets) &&
+                     trk[0].p[P_REV] == 0 && trk[0].p[P_ATK] != 100 &&
+                     trk[0].step[0].time == ST_REST && !trk[0].step[0].n && song.g[G_BPM] == GP[G_BPM].def);
+    }
     {   /* an older format (FUN5) with values FUN7 cannot pack still loads, bounded */
         uint32_t i;
         memset(&v5, 0, sizeof v5);

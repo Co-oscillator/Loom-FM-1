@@ -64,6 +64,7 @@ static const struct { const char *title, *hint; } HELP_PAGE[] = {
     {"8x8 PAT", "[K1]LENGTH[K2]DIV[K3]SWING[K4]GATE"},
     {"DETAIL", "[PRESETS]STEP[K1]CHANCE[OCT-]RESET"},
     {"AUTOMATION", "[K1]ROW[OCT+]DO x2[STEP]NOTES"},
+    {"SEQ PROB", "[K1]ALL TRACKS[SEQ]DETAIL"},
     {"MIXER", "[K4]MUTE[ALGO]TRACK[HOME]MACROS"},
     {"MACROS", "[K1-4]MACRO[ALGO]TRACK[HOME]MIXER"},
     {"GLOBAL", "[K1]BPM[GLO]HOLD: TAP"},

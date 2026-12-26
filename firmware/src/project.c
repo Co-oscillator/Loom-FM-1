@@ -961,20 +961,28 @@ static void proj_bound(project_t *q)
 }
 
 #if FELUCCA_FLASH
-/* slot from flash into RAM (format 7, or format 6 / 5 / 4 / 3 / 2 / 1 converted) */
-static void proj_fetch(uint32_t slot)
+/* slot from flash into RAM (format 7, or format 6 / 5 / 4 / 3 / 2 / 1 converted): 1 loaded, 0 no stored object
+ * (blank), -1 stored but refused (damaged / another format) */
+static int proj_fetch(uint32_t slot)
 {
     project_store_t *q = &proj_slot[slot & 3u];
     int n;
     proj_wire_gen++;
     n = st_load(OBJ_PROJECT0 + (slot & 3u), &proj_wire, sizeof proj_wire);
-    if (!proj_import(&proj_scratch, &proj_wire, n))
+    if (n < 0) {                                  /* erased / never saved: a blank slot */
         memset(q->raw, 0, 4);
-    else {
-        proj_bound(&proj_scratch);
-        if (!proj_pack(q, &proj_scratch))
-            memset(q->raw, 0, 4);
+        return 0;
     }
+    if (!proj_import(&proj_scratch, &proj_wire, n)) {
+        memset(q->raw, 0, 4);
+        return -1;
+    }
+    proj_bound(&proj_scratch);
+    if (!proj_pack(q, &proj_scratch)) {
+        memset(q->raw, 0, 4);
+        return -1;
+    }
+    return 1;
 }
 #endif
 
@@ -1199,7 +1207,7 @@ static int project_restore_runtime(const project_t *input)
         t->preset = (uint8_t)(ENGINES[e]->npresets ? (s->preset >= PROJ_DEF_KEEP ? 0u : s->preset) % ENGINES[e]->npresets : 0u);
         memcpy(t->step, s->step, sizeof t->step);
         proj_steps(t->step);
-        {   /* the project's own FM6 patch, never reloaded from SLOT: F n if it is that factory patch, else OWN */
+        if (k < NPART) {                                /* the project's own FM6 patch (tracks 1..4; DRUM has none) */
             uint8_t v[FP_SIZE + 1u];
             fm6_unpack(p->fm6[k], v);
             fm6_set_patch(k, v);
@@ -1244,12 +1252,147 @@ static int project_restore_runtime(const project_t *input)
     memset(snd_said, 0, sizeof snd_said);               /* a missing sample is said again, after LOADED */
     return 0;
 }
+/* An init project: each track its power-on voice (TRK_DEF's engine and preset) with no FX sends, inserts, slicer,
+ * master filter or sidechain duck, no LFO modulation or routing, macros unassigned, and every sequence, song
+ * chain and automation empty. Global settings at their defaults. Loading a blank project slot builds this. */
+static void proj_init_trk(project_t *p, uint32_t k)
+{
+    uint32_t e = TRK_DEF[k][0], pi = TRK_DEF[k][1], i;
+    const engine_t *en = ENGINES[e % NENGINES];
+    proj_trk_t *d = &p->t[k];
+    if (en->npresets)
+        pi %= en->npresets;
+    else
+        pi = 0;
+    d->engine = (uint8_t)(e % NENGINES);
+    d->preset = (uint8_t)pi;
+    for (i = 0; i < P_COUNT; i++)
+        d->p[i] = param_desc_of(d->engine, i)->def;
+    if (en->npresets) {
+        const preset_t *pr = &en->presets[pi];
+        for (i = 0; i < 8u; i++)
+            d->p[P_E0 + i] = (int16_t)pr->e[i];
+        d->p[P_ATK] = (int16_t)pr->env[0];
+        d->p[P_DEC] = (int16_t)pr->env[1];
+        d->p[P_SUS] = (int16_t)pr->env[2];
+        d->p[P_REL] = (int16_t)pr->env[3];
+        d->p[P_ED_FLT] = (int16_t)pr->fenv;
+        d->p[P_VOICE] = (int16_t)(pr->mono ? V_LEGATO : V_POLY);
+    }
+    for (i = P_DIST; i <= P_REV; i++)                  /* no FX sends (the preset's are not an init project's) */
+        d->p[i] = 0;
+    d->p[P_ITYPE] = 0;                                 /* INSERT off */
+    d->p[P_SLCR] = 0;                                  /* SLICER off */
+    d->p[P_AMODE] = 0;                                 /* no ARP */
+    d->p[P_CHRD] = 0;                                  /* no chord keys */
+    d->p[P_LD_PIT] = d->p[P_LD_FLT] = d->p[P_LD_SHP] = d->p[P_LD_AMP] = 0;   /* no LFO modulation */
+    d->p[P_LFOTRK] = 0;                                /* LFO to itself, and at zero amount */
+    d->p[P_MFILT] = d->p[P_MRES] = 0;                  /* master filter bypass, no resonance */
+    memset(d->step, 0, sizeof d->step);
+    for (i = 0; i < NSTEP; i++)
+        d->step[i].time = ST_REST;
+    if (k < NPART) {
+        if (d->engine == ENGI_FM6 && d->p[P_E7] >= 0 && d->p[P_E7] < (int32_t)FM6_NFACTORY)
+            memcpy(p->fm6[k], FM6_FACTORY[d->p[P_E7]], FM6_PACKED);
+        else
+            memcpy(p->fm6[k], FM6_INIT, FM6_PACKED);
+    }
+}
+
+static void project_init(void)
+{
+    project_t *p = &proj_scratch;
+    uint32_t k, m, i;
+    memset(p, 0, sizeof *p);
+    p->magic = PROJ_MAGIC;
+    p->size = sizeof *p;
+    p->parts = NTRK;
+    p->phys = PROJ_PHYS;
+    for (i = 0; i < G_COUNT; i++)
+        p->g[i] = GP[i].def;
+    chain_defaults(&p->chain);
+    p->sc[0] = 48;
+    p->sc[1] = 1;
+    p->sc[2] = 0;                                      /* no master FX duck (no FX) */
+    p->sc[3] = 0;
+    for (k = 0; k < NTRK; k++)
+        proj_init_trk(p, k);
+    for (m = 0; m < NMACROS && m < NTRK; m++) {        /* macro_init's unassigned defaults, as the P_M* block stores them */
+        proj_trk_t *d = &p->t[m];
+        d->p[P_M1SRC] = MS_KNOB;
+        d->p[P_M1DST] = 64;
+        d->p[P_M1AMT] = 0;
+        d->p[P_M2SRC] = (int16_t)m;
+        d->p[P_M2DST] = 0;
+        d->p[P_M2AMT] = 0;
+        d->p[P_M3SRC] = (int16_t)m;
+        d->p[P_M3DST] = 0;
+        d->p[P_M3AMT] = 0;
+        d->p[P_M4SRC] = (int16_t)m;
+        d->p[P_M4DST] = 0;
+        d->p[P_M4AMT] = 0;
+    }
+    p->sel = 0;
+    p->sum = proj_sum(p);
+    if (project_restore_runtime(p)) {
+        ui_message("INIT PROJECT ERROR");
+        return;
+    }
+    fm1_irq_off();
+    for (k = 0; k < NTRK; k++) {
+        track_t *t = &trk[k];
+        t->lfo_ph = 0; t->lfo_val = 0; t->lfo_fade = 0; t->lfo_rnd = 0; t->lfo_prev = 0;
+        for (i = 0; i < 16u; i++)
+            t->arp_pat[i] = 0x80u;
+        t->arp_pstep = 0;
+        t->arp_mode_seen = 0xFFu;
+        pat_sig[k] = steps_sig(t);
+        pat_last[k] = 0;
+    }
+    macro_ui_line = 0;
+    memset(motion_locked, 0, sizeof motion_locked);
+    memset(motion_active, 0, sizeof motion_active);
+    motion_base_valid = 0;
+    motion_full = 0;
+    fm1_irq_on();
+    pat_from_set(0);
+    proj_cur = PROJ_NO_SLOT;
+    proj_name[0] = 0;
+    song.rec = 0;
+    song.octave = 0;
+    ui.cursor = 0;
+    ui.bank = 0;
+    ui.song_row = 0;
+    ui.entry_open = 0;
+    ui.force = 1;
+    ui_message("INIT PROJECT");
+}
+
 static void project_load(uint32_t slot)
 {
+    int ok = proj_import(&proj_scratch, &proj_slot[slot & 3u], sizeof(project_store_t));
+    int blank = 0;
+    if (!ok) {
 #if FELUCCA_FLASH
-    if (flash_ok && !proj_import(&proj_scratch, &proj_slot[slot & 3u], sizeof(project_store_t))) proj_fetch(slot);
+        if (flash_ok) {
+            int f = proj_fetch(slot);
+            ok = proj_import(&proj_scratch, &proj_slot[slot & 3u], sizeof(project_store_t));
+            if (!ok)
+                blank = f == 0;                     /* 0: no stored object; -1: damaged, still refused */
+        } else
 #endif
-    if (!proj_import(&proj_scratch, &proj_slot[slot & 3u], sizeof(project_store_t))) { ui_message("EMPTY SLOT"); return; }
+        {
+            const uint8_t *r = proj_slot[slot & 3u].raw;
+            blank = !(r[0] | r[1] | r[2] | r[3]);   /* RAM-only: a zeroed slot is blank */
+        }
+    }
+    if (!ok) {
+        if (blank)
+            project_init();
+        else
+            ui_message("EMPTY SLOT");
+        return;
+    }
     proj_bound(&proj_scratch);                          /* a retained RAM slot of an older format: as from flash */
     if (!project_restore_runtime(&proj_scratch)) {
         proj_cur = (uint8_t)(slot & 3u);
